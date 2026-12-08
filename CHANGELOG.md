@@ -21,6 +21,12 @@
 
 ### Behavior notes
 
+- `DEFAULT_FILTER_SYSTEM_PROMPT` now tells the model to capture every constraint (and add none),
+  to combine them with `and`, to express exclusions with `not`, and shows four worked examples.
+  In a small hand-graded check (23 product queries, `qwen/qwen3.5-9b` in LM Studio, temperature
+  0), correct filters went from 12 to 21: the old prompt dropped all but one condition and
+  ignored "not" / "except". Generated filters change for the same query; pass `systemPrompt`
+  to keep the old instructions.
 - `legScores`, `legRanks` and `chunkIndex` are set on every hybrid result, so exact-equality
   assertions on `RagResult` objects need updating. `legScores` are the raw per-leg scores, not
   normalized; scales differ between legs. They are not set by `searchByVector` or `similarTo`.

@@ -59,6 +59,34 @@ describe("OpenAiCompatibleFilterModel", () => {
     expect(body.messages[1]).toEqual({ role: "user", content: "EU stuff" });
   });
 
+  it("default system prompt asks for every constraint and shows and/not/or examples", async () => {
+    const f = mock(async (_u: string, _i: { body: string }) => chat('{"filter":null}'));
+    globalThis.fetch = f as unknown as typeof fetch;
+    await mk().generateFilter("q", catalog, ctx);
+    const system: string = JSON.parse((f.mock.calls[0] as [string, { body: string }])[1].body)
+      .messages[0].content;
+    expect(system).toContain("Capture EVERY constraint the query states");
+    expect(system).toContain('{"filter": {"and": [');
+    expect(system).toContain('{"not": {');
+    expect(system).toContain('{"filter": {"or": [');
+    // Each example output line is a valid filter envelope.
+    const examples = system.split("\n").filter((l) => l.startsWith('{"filter":'));
+    expect(examples.length).toBe(4);
+    for (const line of examples) expect(() => JSON.parse(line)).not.toThrow();
+    // The briefing still follows the instructions.
+    expect(system.indexOf("Available keys:")).toBeGreaterThan(system.indexOf("Examples"));
+  });
+
+  it("systemPrompt replaces the default instructions", async () => {
+    const f = mock(async (_u: string, _i: { body: string }) => chat('{"filter":null}'));
+    globalThis.fetch = f as unknown as typeof fetch;
+    await mk({ systemPrompt: "custom" }).generateFilter("q", catalog, ctx);
+    const system: string = JSON.parse((f.mock.calls[0] as [string, { body: string }])[1].body)
+      .messages[0].content;
+    expect(system.startsWith("custom\n\nAvailable keys:\n")).toBe(true);
+    expect(system).not.toContain("Capture EVERY constraint");
+  });
+
   it("returns the filter object", async () => {
     const filter = {
       key: "region",

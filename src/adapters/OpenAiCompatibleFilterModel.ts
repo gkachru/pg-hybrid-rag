@@ -46,6 +46,22 @@ export const DEFAULT_FILTER_SYSTEM_PROMPT = [
   "Set `ns` only when the query implies a source; otherwise leave it null.",
   "Set `type` when the value is a date, datetime or decimal.",
   'Return {"filter": null} when the query implies no filter.',
+  "",
+  "Capture EVERY constraint the query states, and nothing it does not state: never add a",
+  "condition the query does not ask for. A query with one constraint gets one plain condition.",
+  'When the query has more than one constraint, combine them with {"and": [...]}.',
+  'Express exclusions ("not", "except", "other than", "without") with {"not": <condition>}.',
+  'Use {"or": [...]} for alternatives across keys.',
+  "",
+  "Examples (the keys here are illustrative only; use the keys from the briefing):",
+  'Query: "red shirts under 500"',
+  '{"filter": {"and": [{"ns": null, "key": "color", "op": "equals", "value": "red", "type": null, "caseSensitive": null}, {"ns": null, "key": "category", "op": "equals", "value": "shirt", "type": null, "caseSensitive": null}, {"ns": null, "key": "price", "op": "lt", "value": 500, "type": "number", "caseSensitive": null}]}}',
+  'Query: "anything below 300"',
+  '{"filter": {"ns": null, "key": "price", "op": "lt", "value": 300, "type": "number", "caseSensitive": null}}',
+  'Query: "bags except Acme"',
+  '{"filter": {"and": [{"ns": null, "key": "category", "op": "equals", "value": "bag", "type": null, "caseSensitive": null}, {"not": {"ns": null, "key": "brand", "op": "equals", "value": "Acme", "type": null, "caseSensitive": null}}]}}',
+  'Query: "small or lightweight items"',
+  '{"filter": {"or": [{"ns": null, "key": "size", "op": "equals", "value": "small", "type": null, "caseSensitive": null}, {"ns": null, "key": "weight", "op": "lt", "value": 1, "type": "number", "caseSensitive": null}]}}',
 ].join("\n");
 
 function isRetryableError(err: unknown): boolean {
