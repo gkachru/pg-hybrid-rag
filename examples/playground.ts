@@ -76,6 +76,24 @@ if (!Number.isInteger(EMBEDDING_DIMENSIONS) || EMBEDDING_DIMENSIONS <= 0) {
   process.exit(1);
 }
 
+// Minimum cosine similarity for the hybrid search's vector leg. Unset = library default 0.8,
+// which is calibrated for e5 models; bge-m3 scores true matches lower, so use ~0.4 with it
+// (see recommendForLanguage). The wide-net reranker demo in step 7b sets its own 0.
+const VECTOR_MIN_SCORE = process.env.VECTOR_MIN_SCORE
+  ? Number(process.env.VECTOR_MIN_SCORE)
+  : undefined;
+if (
+  VECTOR_MIN_SCORE !== undefined &&
+  (!Number.isFinite(VECTOR_MIN_SCORE) || VECTOR_MIN_SCORE < 0 || VECTOR_MIN_SCORE > 1)
+) {
+  console.error(
+    `VECTOR_MIN_SCORE must be a number from 0 to 1, got "${process.env.VECTOR_MIN_SCORE}"`,
+  );
+  process.exit(1);
+}
+const vectorMinScoreOpt =
+  VECTOR_MIN_SCORE === undefined ? {} : { vectorMinScore: VECTOR_MIN_SCORE };
+
 // Optional chat model for the autoFilter demo (step 8). Needs strict json_schema output.
 const FILTER_MODEL_BASE_URL = process.env.FILTER_MODEL_BASE_URL;
 const FILTER_MODEL_API_KEY = process.env.FILTER_MODEL_API_KEY;
@@ -749,6 +767,7 @@ async function main() {
       const start = performance.now();
       const results = await pipeline.search(q, {
         topK: 3,
+        ...vectorMinScoreOpt,
         language: lang,
         languages,
       });
@@ -783,6 +802,7 @@ async function main() {
         // No cutoff: reveal every reranked candidate's score.
         const all = await pipeline.search(q, {
           topK: 10,
+          ...vectorMinScoreOpt,
           language: lang,
           candidateMultiplier: 4,
           rerank: true,
@@ -794,6 +814,7 @@ async function main() {
         // Default relative cutoff.
         const kept = await pipeline.search(q, {
           topK: 10,
+          ...vectorMinScoreOpt,
           language: lang,
           candidateMultiplier: 4,
           rerank: true,
@@ -946,7 +967,12 @@ async function attributeDemo({ txProvider, db, chunker, indexer, pipeline }: Dem
   ];
   for (const { desc, q, filter } of filtered) {
     console.log(`\n  Query: "${q}" filter: ${desc}`);
-    const results = await pipeline.search(q, { topK: 3, language: "en", filter });
+    const results = await pipeline.search(q, {
+      topK: 3,
+      language: "en",
+      filter,
+      ...vectorMinScoreOpt,
+    });
     printResults(results);
     const top = results[0];
     if (top) {
@@ -1001,6 +1027,7 @@ async function attributeDemo({ txProvider, db, chunker, indexer, pipeline }: Dem
   const q = "audio products under 50000 rupees";
   const { results, diagnostics } = await autoPipeline.searchWithDiagnostics(q, {
     topK: 3,
+    ...vectorMinScoreOpt,
     language: "en",
     autoFilter: true,
   });
@@ -1025,7 +1052,7 @@ async function vectorToolsDemo({
   // Per-leg stats on hybrid results.
   const legQ = "Sony headphones price";
   console.log(`  Per-leg stats for "${legQ}":`);
-  for (const r of await pipeline.search(legQ, { topK: 3, language: "en" })) {
+  for (const r of await pipeline.search(legQ, { topK: 3, language: "en", ...vectorMinScoreOpt })) {
     const legs = (["vector", "keyword", "fts"] as const)
       .map((leg) => {
         const score = r.legScores?.[leg];
