@@ -47,6 +47,23 @@
   10000; out-of-range values throw.
 - `deleteOlderThan` default `batchSize` is 5000, maximum 50000; out-of-range values throw.
 
+### Examples
+
+- `examples/playground.ts` gains two sections:
+  - Typed attributes and metadata filters (0.6.0): indexes products with `shop.category`,
+    `shop.brand` and `shop.price` attributes, runs explicit filters (`lt` on a decimal price,
+    `and` / `not`, `exists: false`), registers catalog keys and prints `describe()`. When a filter
+    model is configured, it also runs an `autoFilter` search and prints its diagnostics.
+  - Vector tools, export and retention (0.7.0): per-leg scores and ranks, `searchByVector`,
+    `similarTo`, `findNearDuplicates` on a copy indexed with precomputed `embeddings`,
+    `RagExporter.exportVectors` paging, and `deleteOlderThan`.
+- New playground environment variables, documented in `examples/.env.example`:
+  - `EMBEDDING_DIMENSIONS` (default 384): passed to `ragMigrate` and `PostgresRagDatabase`.
+  - `VECTOR_MIN_SCORE`: the vector-leg floor for the hybrid searches; set about `0.4` for bge-m3.
+  - `FILTER_MODEL_BASE_URL`, `FILTER_MODEL`, `FILTER_MODEL_API_KEY`: enable the `autoFilter` demo.
+  - `FILTER_TIMEOUT_MS`: sets both the pipeline's `filterTimeoutMs` and the filter model's
+    per-request `timeoutMs`. A local model's first call after loading can exceed the defaults.
+
 ## 0.6.0
 
 The first release published to npm since 0.2.5.
