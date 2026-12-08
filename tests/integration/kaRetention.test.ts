@@ -27,6 +27,7 @@ import {
   SQL_DIR,
   seed,
   seqScannedRelations,
+  sortNodeTypes,
   type TestDb,
   usedIndexes,
   uuid,
@@ -94,21 +95,35 @@ describe.skipIf(!RUN_INTEGRATION)("deleteOlderThan", () => {
     await dropTestDb(testDb, DB);
   });
 
-  test("batch DELETE candidate scan uses idx_rag_source_created", async () => {
-    testDb.reset();
-    // Run a tiny real batch so the adapter issues the production statement, then EXPLAIN it.
-    await db.deleteOlderThan({
-      tenantId: TENANT,
-      sourceTypes: ["nonexistent"],
-      olderThan: CUTOFF,
-      batchSize: 500,
+  for (const [label, sourceTypes] of [
+    ["one type", ["nonexistent"]],
+    ["several types", ["nonexistent", "other-nonexistent"]],
+  ] as const) {
+    test(`batch DELETE candidate scan (${label}) uses idx_rag_source_created, no Sort`, async () => {
+      testDb.reset();
+      // Run a tiny real batch so the adapter issues the production statement, then EXPLAIN it.
+      await db.deleteOlderThan({
+        tenantId: TENANT,
+        sourceTypes: [...sourceTypes],
+        olderThan: CUTOFF,
+        batchSize: 500,
+      });
+      const q = testDb.captured.find((c) => c.text.includes("DELETE FROM rag_documents"));
+      if (!q) throw new Error("no DELETE captured");
+      // enable_sort = off: with no ORDER BY the candidate scan needs no Sort at all; a surviving
+      // Sort would re-read and sort the whole expired backlog on every batch.
+      const plan = await explain(
+        testDb.sql,
+        q.text,
+        q.params,
+        ["idx_rag_tenant", "idx_rag_source", "idx_rag_tenant_created"],
+        ["enable_sort = off"],
+      );
+      expect(usedIndexes(plan)).toContain("idx_rag_source_created");
+      expect(seqScannedRelations(plan)).not.toContain("rag_documents");
+      expect(sortNodeTypes(plan)).toEqual([]);
     });
-    const q = testDb.captured.find((c) => c.text.includes("DELETE FROM rag_documents"));
-    if (!q) throw new Error("no DELETE captured");
-    const plan = await explain(testDb.sql, q.text, q.params, ["idx_rag_tenant", "idx_rag_source"]);
-    expect(usedIndexes(plan)).toContain("idx_rag_source_created");
-    expect(seqScannedRelations(plan)).not.toContain("rag_documents");
-  });
+  }
 
   test("deletes only old rows of the listed types, in 3 batches (500, 500, 12)", async () => {
     testDb.reset();

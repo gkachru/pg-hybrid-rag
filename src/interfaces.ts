@@ -97,6 +97,13 @@ export interface RagDatabase {
    */
   readonly supportsAttributeFilters?: boolean;
 
+  /**
+   * True when `vectorSearch` applies `VectorSearchParams.attributeFilter`. Separate from
+   * `supportsAttributeFilters` (which also covers the FTS leg). Absent means unsupported:
+   * `searchByVector` / `similarTo` / `findNearDuplicates` then reject a filter (fail closed).
+   */
+  readonly supportsVectorAttributeFilters?: boolean;
+
   /** Vector-only search (optional capability). */
   vectorSearch?(p: VectorSearchParams): Promise<RankedCandidate[]>;
   /** Delete rows older than a cutoff; returns total rows deleted (optional capability). */

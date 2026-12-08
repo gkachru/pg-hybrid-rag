@@ -23,9 +23,26 @@ describe("windowKey", () => {
 });
 
 describe("cursor", () => {
-  const c = { createdAt: "2026-11-30 10:00:00.123456+00", id: "u1", window: "w" };
+  const c = {
+    createdAt: "2026-11-30T10:00:00.123456Z",
+    id: "00000000-0000-4000-8000-000000000001",
+    window: "w",
+  };
   test("round trip", () => {
     expect(decodeCursor(encodeCursor(c), "w")).toEqual(c);
+  });
+  test("tampered keyset values are InvalidCursorError, not a SQL cast error", () => {
+    for (const bad of [
+      { ...c, createdAt: "2026-11-30 10:00:00+00" },
+      { ...c, createdAt: "x" },
+      { ...c, id: "u1" },
+      { ...c, id: "'; DROP TABLE x; --" },
+    ]) {
+      expect(() => decodeCursor(encodeCursor(bad), "w")).toThrow(InvalidCursorError);
+    }
+  });
+  test("oversized token is rejected before decoding", () => {
+    expect(() => decodeCursor("A".repeat(5000), "w")).toThrow(InvalidCursorError);
   });
   test("test_window_mismatch", () => {
     expect(() => decodeCursor(encodeCursor(c), "other")).toThrow(InvalidCursorError);

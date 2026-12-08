@@ -1,8 +1,13 @@
 import type { DeleteOlderThanParams } from "../types.js";
 
 /**
- * One retention batch: delete up to `batchSize` of the oldest rows older than `olderThan` for the
- * given source types, tenant-scoped. `RETURNING id` lets the caller count deleted rows.
+ * One retention batch: delete up to `batchSize` rows older than `olderThan` for the given source
+ * types, tenant-scoped. `RETURNING id` lets the caller count deleted rows.
+ *
+ * No ORDER BY: every row older than the cutoff is deleted by the batch loop anyway, so the order
+ * is irrelevant, and `ORDER BY created_at, id` over `= ANY(...)` cannot use idx_rag_source_created
+ * in order — it would re-sort the whole expired backlog on every batch. Without it the planner
+ * stops the index scan after `batchSize` rows.
  * $1 tenant, $2 comma-joined source types, $3 cutoff (ISO), $4 batch size.
  */
 export function buildDeleteBatchSql(p: DeleteOlderThanParams): { sql: string; params: unknown[] } {
@@ -21,7 +26,6 @@ export function buildDeleteBatchSql(p: DeleteOlderThanParams): { sql: string; pa
       WHERE tenant_id = $1
         AND source_type = ANY(string_to_array($2::text, ','))
         AND created_at < $3::timestamptz
-      ORDER BY created_at, id
       LIMIT $4
     )
     AND tenant_id = $1

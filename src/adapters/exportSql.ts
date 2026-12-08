@@ -16,7 +16,17 @@ export function parseVector(text: string): number[] {
   });
 }
 
-/** Keyset-paginated export of embeddings ordered by (created_at, id). */
+/**
+ * Keyset-paginated export of embeddings ordered by (created_at, id).
+ *
+ * The page is chosen on narrow `(id, created_at)` rows first, then the wide columns (`embedding::text`,
+ * `metadata`, `to_char`) are fetched for just those rows by primary key (late projection), so a page never
+ * sorts or spills full embeddings. Each candidate scan is an ordered `LIMIT` over one btree:
+ *  - one source type: `source_type = $n` on idx_rag_source_created (tenant, source_type, created_at, id);
+ *  - several types: one such ordered `LIMIT` subquery per type, `UNION ALL`ed and merged (an
+ *    `= ANY(array)` predicate cannot be served in `created_at` order and re-sorts the whole window);
+ *  - no types (all of the tenant): idx_rag_tenant_created (tenant, created_at, id), migration 024.
+ */
 export function buildExportSql(p: ExportVectorsParams): { sql: string; params: unknown[] } {
   const params: unknown[] = [p.tenantId];
   const add = (v: unknown): string => {
@@ -30,12 +40,6 @@ export function buildExportSql(p: ExportVectorsParams): { sql: string; params: u
   if (p.createdAfter) {
     where.push(`created_at >= ${add(p.createdAfter.toISOString())}::timestamptz`);
   }
-  if (p.sourceTypes && p.sourceTypes.length > 0) {
-    for (const s of p.sourceTypes) {
-      if (s.includes(",")) throw new Error(`sourceTypes value must not contain a comma: "${s}"`);
-    }
-    where.push(`source_type = ANY(string_to_array(${add(p.sourceTypes.join(","))}::text, ','))`);
-  }
   if (p.after) {
     const a = add(p.after.createdAt);
     const b = add(p.after.id);
@@ -43,11 +47,36 @@ export function buildExportSql(p: ExportVectorsParams): { sql: string; params: u
     // the microsecond keyset key to milliseconds and re-returning rows tied on created_at.
     where.push(`(created_at, id) > (${a}::text::timestamptz, ${b}::uuid)`);
   }
+  const types = [...new Set(p.sourceTypes ?? [])];
+  for (const s of types) {
+    if (s.includes(",")) throw new Error(`sourceTypes value must not contain a comma: "${s}"`);
+  }
+  const typeParams = types.map((s) => add(s));
   const limit = add(p.limit);
-  const sql = `SELECT id, source_type, source_id, chunk_index, embedding::text AS embedding_text, metadata, created_at, created_at::text AS created_at_text
-FROM rag_documents
-WHERE ${where.join("\n  AND ")}
-ORDER BY created_at, id
+
+  const candidates = (extra?: string): string =>
+    `SELECT id, created_at FROM rag_documents
+    WHERE ${[...where, ...(extra ? [extra] : [])].join("\n      AND ")}
+    ORDER BY created_at, id
+    LIMIT ${limit}`;
+
+  const page =
+    typeParams.length > 1
+      ? `SELECT id, created_at FROM (
+    ${typeParams.map((t) => `(${candidates(`source_type = ${t}`)})`).join("\n    UNION ALL\n    ")}
+  ) u
+  ORDER BY created_at, id
+  LIMIT ${limit}`
+      : candidates(typeParams.length === 1 ? `source_type = ${typeParams[0]}` : undefined);
+
+  // The keyset key is emitted as UTC ISO-8601 with microseconds, independent of the session's
+  // DateStyle/TimeZone, so a cursor parses to the same instant on any pooled connection.
+  const sql = `SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_text
+FROM (
+  ${page}
+) p
+JOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1
+ORDER BY p.created_at, p.id
 LIMIT ${limit}`;
   return { sql, params };
 }

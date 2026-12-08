@@ -1,0 +1,16 @@
+-- Composite index for the keyset export path when NO source type is given (RagExporter /
+-- exportVectors over a whole tenant). idx_rag_source_created (migration 023) leads with
+-- (tenant_id, source_type), so it can order by (created_at, id) only inside ONE source_type;
+-- an all-types export would sort the whole remaining window on every page. With
+-- (tenant_id, created_at, id) the planner walks the btree in keyset order and stops after LIMIT.
+-- Single- and multi-type exports keep using idx_rag_source_created (one ordered scan per type).
+--
+-- Cost: one more btree maintained on every insert/delete of rag_documents.
+--
+-- NOTE: for large existing deployments, build this CONCURRENTLY out-of-band BEFORE running the
+-- migration (CREATE INDEX CONCURRENTLY cannot run inside the migration's transaction); the
+-- IF NOT EXISTS below then no-ops. A failed CONCURRENTLY build leaves an INVALID index that
+-- IF NOT EXISTS would silently accept, so verify it first:
+--   SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_rag_tenant_created'::regclass;
+-- If it returns false, DROP INDEX idx_rag_tenant_created and rebuild.
+CREATE INDEX IF NOT EXISTS idx_rag_tenant_created ON rag_documents (tenant_id, created_at, id);

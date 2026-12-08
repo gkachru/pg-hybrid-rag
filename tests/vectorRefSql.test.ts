@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { buildReferenceVectorSql } from "../src/adapters/vectorRefSql.js";
+import { buildReferenceVectorSql, MAX_REFERENCE_CHUNKS } from "../src/adapters/vectorRefSql.js";
 import type { ReferenceMode, VectorSearchParams } from "../src/types.js";
 
 function params(
@@ -27,10 +27,38 @@ describe("buildReferenceVectorSql", () => {
 
   it("test_all_max_per_row", () => {
     const { sql } = buildReferenceVectorSql(params("all"), false);
-    expect(sql).toContain("FROM ref\n  CROSS JOIN LATERAL");
+    expect(sql).toContain("FROM scan_ref\n  CROSS JOIN LATERAL");
     expect(sql).toContain("max(n.score) AS score");
-    expect(sql).toContain("GROUP BY n.id");
     expect(sql).not.toContain("avg(");
+  });
+
+  it("test_all_capped_reference_chunks: scans at most MAX_REFERENCE_CHUNKS, in chunk order", () => {
+    const { sql } = buildReferenceVectorSql(params("all"), false);
+    expect(MAX_REFERENCE_CHUNKS).toBe(20);
+    expect(sql).toContain(
+      `scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT ${MAX_REFERENCE_CHUNKS})`,
+    );
+    // ref_count and excludeSelf "chunk" read the uncapped ref CTE.
+    expect(sql).toContain("SELECT count(*) AS ref_count FROM ref)");
+    const chunkEx = buildReferenceVectorSql(params("all", { excludeSelf: "chunk" }), false);
+    expect(chunkEx.sql).toContain("AND id NOT IN (SELECT ref_id FROM ref)");
+    // A bound chunk is a single row: no cap CTE. Mean averages every reference chunk: no cap either.
+    expect(buildReferenceVectorSql(params("all", {}, "3"), false).sql).not.toContain("scan_ref");
+    expect(buildReferenceVectorSql(params("mean"), false).sql).not.toContain("scan_ref");
+    expect(buildReferenceVectorSql(params("mean"), false).sql).not.toContain("LIMIT 20");
+  });
+
+  it("test_group_by_id_only: scan and group narrow (id, score) rows, wide columns join back", () => {
+    for (const iterative of [false, true]) {
+      const { sql } = buildReferenceVectorSql(params("all"), iterative);
+      expect(sql).toContain("GROUP BY n.id\n");
+      expect(sql).not.toContain("GROUP BY n.id,");
+      const scan = sql.slice(sql.indexOf("CROSS JOIN LATERAL"), sql.indexOf(") h ON true"));
+      for (const wide of ["content", "metadata", "attributes"]) expect(scan).not.toContain(wide);
+      expect(sql).toContain("LEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1");
+      expect(sql).toContain("d.attributes::text AS attributes");
+      expect(sql).toContain("ORDER BY h.score DESC NULLS LAST, h.id");
+    }
   });
 
   it("test_mean_avg", () => {
@@ -67,7 +95,10 @@ describe("buildReferenceVectorSql", () => {
     expect(chunk.sql).toContain("AND id NOT IN (SELECT ref_id FROM ref)");
     expect(chunk.sql).not.toContain("NOT (source_type");
     const source = buildReferenceVectorSql(params("all"), false);
-    expect(source.sql).toContain("AND NOT (source_type = $2 AND source_id = $3::uuid)");
+    // IS NOT DISTINCT FROM keeps same-type rows whose source_id is NULL (NOT(NULL) would drop them).
+    expect(source.sql).toContain(
+      "AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)",
+    );
     expect(source.sql).not.toContain("NOT IN (SELECT ref_id");
     const none = buildReferenceVectorSql(params("all", { excludeSelf: undefined }), false);
     expect(none.sql).not.toContain("NOT IN (SELECT ref_id");
@@ -77,8 +108,9 @@ describe("buildReferenceVectorSql", () => {
   it("test_ref_scoped_by_tenant", () => {
     for (const iterative of [false, true]) {
       const { sql } = buildReferenceVectorSql(params("all"), iterative);
-      const stmts = sql.split("FROM rag_documents").slice(1);
-      expect(stmts).toHaveLength(2);
+      const stmts = sql.split(/(?:FROM|JOIN) rag_documents/).slice(1);
+      // ref CTE, neighbour scan, and the wide-column join-back.
+      expect(stmts).toHaveLength(3);
       for (const s of stmts) expect(s).toContain("tenant_id = $1");
       // The ref CTE's own tenant filter precedes its source filters.
       expect(sql.indexOf("tenant_id = $1")).toBeLessThan(sql.indexOf("source_type = $2"));
@@ -113,11 +145,13 @@ describe("buildReferenceVectorSql", () => {
 
   it("iterative: floor outside the ordered subquery, none inside", () => {
     const { sql } = buildReferenceVectorSql(params("all"), true);
-    expect(sql).toContain("embedding <=> ref.ref_emb AS distance");
+    expect(sql).toContain("embedding <=> scan_ref.ref_emb AS distance");
     expect(sql).toContain("WHERE 1 - n.distance >= $4");
     expect(sql).not.toContain("AND 1 - (embedding");
+    // Final order re-sorts (relaxed_order may emit slightly out of order), with a stable tie-break.
+    expect(sql).toContain("ORDER BY max(1 - n.distance) DESC, n.id");
     const nonIter = buildReferenceVectorSql(params("all"), false);
-    expect(nonIter.sql).toContain("AND 1 - (embedding <=> ref.ref_emb) >= $4");
+    expect(nonIter.sql).toContain("AND 1 - (embedding <=> scan_ref.ref_emb) >= $4");
     expect(nonIter.sql).not.toContain("n.distance");
   });
 

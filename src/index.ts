@@ -33,6 +33,7 @@ export {
   CapabilityUnsupportedError,
   InvalidCursorError,
   ReferenceNotFoundError,
+  RetentionIncompleteError,
 } from "./errors.js";
 // Interfaces
 export type {

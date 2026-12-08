@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PgContext } from "../src/adapters/pgContext.js";
 import { deleteOlderThan } from "../src/adapters/pgRetention.js";
+import { RetentionIncompleteError } from "../src/errors.js";
 import type { SqlClient } from "../src/interfaces.js";
 
 const DEL = "DELETE ... RETURNING id";
@@ -84,5 +85,32 @@ describe("pgRetention.deleteOlderThan", () => {
     );
     await expect(deleteOlderThan(ctx, p, fakeBuild)).rejects.toThrow("boom");
     expect(log).toEqual(["BEGIN", DEL, "ROLLBACK"]);
+  });
+
+  it("rejects batchSize 0 / non-integer instead of looping forever", async () => {
+    for (const batchSize of [0, -1, 1.5, Number.NaN]) {
+      const s = setup([0]);
+      await expect(deleteOlderThan(s.ctx, { ...p, batchSize }, fakeBuild)).rejects.toThrow(
+        "batchSize",
+      );
+      expect(s.conns()).toBe(0);
+    }
+  });
+
+  it("a failure after committed batches reports the rows already deleted", async () => {
+    let b = 0;
+    const ctx = makeCtx(
+      async <T>(sql: string): Promise<T[]> => {
+        if (!sql.startsWith("DELETE")) return [];
+        if (b++ === 0) return Array.from({ length: 500 }, (_, i) => ({ id: String(i) })) as T[];
+        throw new Error("boom");
+      },
+      true,
+      () => {},
+    );
+    const err = await deleteOlderThan(ctx, p, fakeBuild).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RetentionIncompleteError);
+    expect((err as RetentionIncompleteError).deleted).toBe(500);
+    expect(((err as Error).cause as Error).message).toBe("boom");
   });
 });

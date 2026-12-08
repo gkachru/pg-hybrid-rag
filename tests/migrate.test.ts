@@ -218,6 +218,23 @@ describe("ragMigrate", () => {
     );
   });
 
+  it("test_migration_024_listed: applies the (tenant_id, created_at, id) export index (024) ungated", async () => {
+    const plain = createMockClient();
+    await ragMigrate(plain.client, { sqlDir });
+    expect(plain.appliedMigrations).toContain("024_tenant_created_index.sql");
+    expect(plain.appliedMigrations.indexOf("024_tenant_created_index.sql")).toBeGreaterThan(
+      plain.appliedMigrations.indexOf("023_created_at_index.sql"),
+    );
+    const body = readFileSync(join(sqlDir, "024_tenant_created_index.sql"), "utf-8");
+    expect(body).toContain(
+      "CREATE INDEX IF NOT EXISTS idx_rag_tenant_created ON rag_documents (tenant_id, created_at, id);",
+    );
+    expect(body).toContain("CONCURRENTLY");
+    expect(body).toContain(
+      "SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_rag_tenant_created'::regclass;",
+    );
+  });
+
   it("applies the Arabic FTS migration (014) by default", async () => {
     const { client, appliedMigrations } = createMockClient();
     await ragMigrate(client, { sqlDir });

@@ -54,7 +54,12 @@ function searchParams(
 
 /** The general btrees that can satisfy the tenant filter — hidden so a SEARCH leg must use its
  *  specialized vector/GIN/BM25 index instead of "tenant btree + Sort". */
-const TENANT_BTREES = ["idx_rag_tenant", "idx_rag_source", "idx_rag_source_created"];
+const TENANT_BTREES = [
+  "idx_rag_tenant",
+  "idx_rag_source",
+  "idx_rag_source_created",
+  "idx_rag_tenant_created",
+];
 
 /**
  * Assert a captured leg uses `index` and never seq-scans rag_documents.

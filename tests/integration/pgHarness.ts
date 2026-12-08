@@ -174,11 +174,16 @@ export async function explain(
   text: string,
   params: unknown[],
   hideIndexes: string[] = [],
+  /** Extra planner GUCs (trusted constants, e.g. `enable_sort = off`) applied with SET LOCAL. */
+  settings: string[] = [],
 ): Promise<PlanNode> {
   const reserved = await sql.reserve();
   try {
     await reserved.unsafe("BEGIN");
     await reserved.unsafe("SET LOCAL enable_seqscan = off");
+    for (const s of settings) {
+      await reserved.unsafe(`SET LOCAL ${s}`);
+    }
     for (const idx of hideIndexes) {
       await reserved.unsafe(`DROP INDEX IF EXISTS ${idx}`);
     }
@@ -210,6 +215,17 @@ export function usedIndexes(plan: PlanNode): string[] {
   return collectNodes(plan)
     .map((n) => n["Index Name"])
     .filter((x): x is string => typeof x === "string");
+}
+
+/**
+ * Node types of every Sort / Incremental Sort in the plan (Merge Append is not a sort). Pair with
+ * `explain(..., ["enable_sort = off"])`: that setting only penalizes Sort, so a Sort that is still
+ * present proves the statement CANNOT be served in index order, however small the test table is.
+ */
+export function sortNodeTypes(plan: PlanNode): string[] {
+  return collectNodes(plan)
+    .map((n) => n["Node Type"])
+    .filter((t): t is string => typeof t === "string" && t.includes("Sort"));
 }
 
 /** Relations that were sequentially scanned anywhere in the plan. */

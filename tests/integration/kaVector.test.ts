@@ -13,6 +13,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import postgres from "postgres";
+import { MAX_REFERENCE_CHUNKS } from "../../src/adapters/vectorRefSql.js";
 import {
   PostgresRagDatabase,
   type ReferenceMode,
@@ -117,6 +118,87 @@ function indexSuite(label: string, dbName: string, index: string, gated: boolean
           excludeSelf: "source",
         }),
       ).rejects.toBeInstanceOf(ReferenceNotFoundError);
+    });
+
+    test("excludeSelf source keeps same-type rows whose source_id is NULL", async () => {
+      // A NULL-source_id row identical to the reference chunk: distance 0, so it must rank first.
+      await testDb.sql.unsafe(
+        `INSERT INTO rag_documents
+           (tenant_id, source_type, source_id, chunk_index, content, content_normalized, language, embedding)
+         SELECT tenant_id, 'doc', NULL, '0', 'null-source twin', 'null-source twin', 'en', embedding
+         FROM rag_documents WHERE tenant_id = $1 AND source_id = $2 AND chunk_index = '0'`,
+        [TENANT, REF_SOURCE],
+      );
+      try {
+        const rows = await db.vectorSearch({
+          tenantId: TENANT,
+          limit: 5,
+          minScore: 0,
+          reference: { sourceType: "doc", sourceId: REF_SOURCE, chunkIndex: "0", mode: "all" },
+          excludeSelf: "source",
+        });
+        expect(rows.some((r) => r.sourceId === null && r.content === "null-source twin")).toBe(
+          true,
+        );
+        expect(rows.some((r) => r.sourceId === REF_SOURCE)).toBe(false);
+      } finally {
+        await testDb.sql.unsafe(
+          "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_id IS NULL",
+          [TENANT],
+        );
+      }
+    });
+
+    test('reference mode "all" scans at most MAX_REFERENCE_CHUNKS chunks, in chunk order', async () => {
+      const LONG = uuid(5000);
+      const chunks = MAX_REFERENCE_CHUNKS + 5;
+      const emb = (i: number) => vec(100 + i);
+      try {
+        for (let i = 0; i < chunks; i++) {
+          // The reference source's chunk i, plus a one-row "twin" source with the identical vector.
+          await testDb.sql.unsafe(
+            `INSERT INTO rag_documents
+               (tenant_id, source_type, source_id, chunk_index, content, content_normalized, language, embedding)
+             VALUES ($1, 'doc', $2, $3, $4, $4, 'en', $5::vector),
+                    ($1, 'doc', $6, '0', $7, $7, 'en', $5::vector)`,
+            [TENANT, LONG, String(i), `long-${i}`, emb(i), uuid(6000 + i), `twin-${i}`],
+          );
+        }
+        const rows = await db.vectorSearch({
+          tenantId: TENANT,
+          limit: 100,
+          minScore: 0.99,
+          reference: { sourceType: "doc", sourceId: LONG, mode: "all" },
+          excludeSelf: "source",
+        });
+        const twins = rows
+          .map((r) => r.content)
+          .filter((c) => c.startsWith("twin-"))
+          .sort();
+        // Chunk order is numeric ("2" before "10"): the first 20 chunks reach their twins, the rest don't.
+        const expected = Array.from({ length: MAX_REFERENCE_CHUNKS }, (_, i) => `twin-${i}`).sort();
+        expect(twins).toEqual(expected);
+        expect(rows.every((r) => r.sourceId !== LONG)).toBe(true);
+        // An explicit chunk beyond the cap is still searchable.
+        const explicit = await db.vectorSearch({
+          tenantId: TENANT,
+          limit: 5,
+          minScore: 0.99,
+          reference: {
+            sourceType: "doc",
+            sourceId: LONG,
+            chunkIndex: String(chunks - 1),
+            mode: "all",
+          },
+          excludeSelf: "source",
+        });
+        expect(explicit.map((r) => r.content)).toContain(`twin-${chunks - 1}`);
+      } finally {
+        await testDb.sql.unsafe(
+          "DELETE FROM rag_documents WHERE tenant_id = $1 AND (source_id = $2 OR content LIKE 'twin-%')",
+          [TENANT, LONG],
+        );
+      }
     });
 
     test("another tenant's rows are never returned or referenced", async () => {

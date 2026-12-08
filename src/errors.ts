@@ -30,6 +30,20 @@ export class ReferenceNotFoundError extends Error {
   }
 }
 
+/**
+ * Thrown when a batched `deleteOlderThan` fails after earlier batches already committed.
+ * `deleted` is the number of rows those batches removed; `cause` is the original error.
+ */
+export class RetentionIncompleteError extends Error {
+  readonly deleted: number;
+  constructor(deleted: number, cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(`deleteOlderThan failed after deleting ${deleted} rows: ${reason}`, { cause });
+    this.name = "RetentionIncompleteError";
+    this.deleted = deleted;
+  }
+}
+
 /** Thrown when an export cursor is malformed or belongs to a different export window. */
 export class InvalidCursorError extends Error {
   constructor(reason: string) {

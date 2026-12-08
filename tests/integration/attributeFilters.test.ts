@@ -741,6 +741,7 @@ describe.skipIf(!RUN_INTEGRATION)("attribute filters — index use with a filter
     "idx_rag_tenant",
     "idx_rag_source",
     "idx_rag_source_created",
+    "idx_rag_tenant_created",
     "idx_rag_attributes",
   ];
   const FILTER: FilterExpression = { key: "region", op: "equals", value: "EU", ns: "kx" };

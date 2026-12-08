@@ -1,11 +1,10 @@
-import { CapabilityUnsupportedError } from "./errors.js";
 import type {
   NearDuplicate,
   NearDuplicateOptions,
   VectorQueryDeps,
   VectorReference,
 } from "./types.js";
-import { searchByVector, similarTo } from "./vectorQueries.js";
+import { requireVectorSearch, searchByVector, similarTo } from "./vectorQueries.js";
 
 const DEFAULT_LIMIT = 10;
 const OVERFETCH_FACTOR = 5;
@@ -15,13 +14,16 @@ const MAX_FETCH = 1000;
  * Sources whose best chunk scores at or above `options.threshold` against the reference,
  * one entry per source (its best chunk), highest score first. A source reference never
  * returns its own source; a raw vector has nothing to exclude.
+ *
+ * It fetches at most `min(5 × limit, 1000)` chunks before collapsing them per source, so when
+ * many chunks of the same sources match it can return fewer than `limit` entries.
  */
 export async function findNearDuplicates(
   deps: VectorQueryDeps,
   ref: VectorReference,
   options: NearDuplicateOptions,
 ): Promise<NearDuplicate[]> {
-  if (!deps.db.vectorSearch) throw new CapabilityUnsupportedError("vectorSearch");
+  requireVectorSearch(deps);
   const threshold = options?.threshold;
   if (
     typeof threshold !== "number" ||

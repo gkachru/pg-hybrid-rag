@@ -1,22 +1,34 @@
 import type { VectorSearchParams } from "../types.js";
 import { buildFilters } from "./sqlHelpers.js";
 
-const HIT_COLUMNS = "id, content, source_type, source_id, chunk_index, metadata";
+/**
+ * Most reference chunks that reference mode "all" runs a nearest-neighbour scan for. Each reference
+ * chunk costs one ANN scan (~7-10 ms on a 180k-row ivfflat table), so an unbounded "all" over a
+ * 100-chunk source took about a second. The first chunks of the source are used, in chunk order
+ * (`chunk_index` compared numerically for digit strings), so a source with at most this many chunks
+ * is searched exactly and a longer one is searched by its leading chunks. `ref_count`, the
+ * "reference not found" check and `excludeSelf: "chunk"` still see every reference chunk.
+ */
+export const MAX_REFERENCE_CHUNKS = 20;
 
 /**
  * Build the reference-based vector search statement (`similarTo` / near-duplicates).
  *
  * Shape: a tenant-scoped `ref` CTE selects the reference chunk(s); the outer query is
- * `SELECT r.ref_count, h.* FROM (SELECT count(*) AS ref_count FROM ref) r LEFT JOIN LATERAL (...) h ON true`
- * so the caller can tell "reference not found" (ref_count 0) from "no hits" (one row, null id).
+ * `SELECT r.ref_count, d.* FROM (SELECT count(*) AS ref_count FROM ref) r LEFT JOIN LATERAL (...) h ON true
+ * LEFT JOIN rag_documents d ON d.id = h.id` so the caller can tell "reference not found" (ref_count 0)
+ * from "no hits" (one row, null id). The lateral scans and groups narrow `(id, score)` rows only; the
+ * wide columns (content, metadata, attributes) are joined back by primary key for the final page.
  *
- *  - "all":  nearest neighbours per reference chunk, keeping the max score per hit row.
+ *  - "all":  nearest neighbours per reference chunk (at most MAX_REFERENCE_CHUNKS of them), keeping
+ *            the max score per hit row.
  *  - "mean": one query vector, `avg(embedding)` of the reference chunks.
  *  - "first": the reference chunk with chunk_index '0'.
  *  - An explicit `reference.chunkIndex` binds that chunk, whatever the mode.
  *
  * Params: [tenantId, sourceType, sourceId, chunkIndex?, minScore, limit, ...filters]. Every statement
- * filters `tenant_id = $1`, including the `ref` CTE, so a reference can never read another tenant's rows.
+ * filters `tenant_id = $1`, including the `ref` CTE and the join-back, so a reference can never read
+ * another tenant's rows.
  *
  * With `iterative` the score floor sits outside the ordered/limited subquery (a WHERE inside would stop
  * an iterative index scan early) and the final order re-sorts, since relaxed_order may emit rows slightly
@@ -46,26 +58,31 @@ export function buildReferenceVectorSql(
 
   let exclude = "";
   if (p.excludeSelf === "source") {
-    exclude = "AND NOT (source_type = $2 AND source_id = $3::uuid)";
+    // IS NOT DISTINCT FROM: a NULL source_id must not turn the NOT(...) into NULL and drop the row.
+    exclude = "AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)";
   } else if (p.excludeSelf === "chunk") {
     exclude = "AND id NOT IN (SELECT ref_id FROM ref)";
   }
 
   const mean = ref.mode === "mean" && chunk === undefined;
-  const vecSource = mean ? "qv" : "ref";
-  const qv = mean ? ",\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)" : "";
+  // "all" over a whole source scans from a capped CTE; a single bound chunk is one row already.
+  const capped = !mean && chunk === undefined;
+  const vecSource = mean ? "qv" : capped ? "scan_ref" : "ref";
+  const extraCtes = mean
+    ? ",\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)"
+    : capped
+      ? `,\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT ${MAX_REFERENCE_CHUNKS})`
+      : "";
 
   const neighbours = iterative
-    ? `SELECT ${HIT_COLUMNS}, attributes::text AS attributes,
-                 embedding <=> ${vecSource}.ref_emb AS distance
+    ? `SELECT id, embedding <=> ${vecSource}.ref_emb AS distance
           FROM rag_documents
           WHERE tenant_id = $1
             ${exclude}
             ${f.clause}
           ORDER BY embedding <=> ${vecSource}.ref_emb
           LIMIT $${limIdx}`
-    : `SELECT ${HIT_COLUMNS}, attributes::text AS attributes,
-                 1 - (embedding <=> ${vecSource}.ref_emb) AS score
+    : `SELECT id, 1 - (embedding <=> ${vecSource}.ref_emb) AS score
           FROM rag_documents
           WHERE tenant_id = $1
             AND 1 - (embedding <=> ${vecSource}.ref_emb) >= $${minIdx}
@@ -78,28 +95,29 @@ export function buildReferenceVectorSql(
 
   const sql = `
 WITH ref AS MATERIALIZED (
-  SELECT id AS ref_id, embedding AS ref_emb
+  SELECT id AS ref_id, embedding AS ref_emb, chunk_index
   FROM rag_documents
   WHERE tenant_id = $1
     AND source_type = $2
     AND source_id = $3::uuid
     ${chunkClause}
-)${qv}
-SELECT r.ref_count, h.id, h.content, h.source_type, h.source_id, h.chunk_index, h.metadata,
-       h.attributes, h.score
+)${extraCtes}
+SELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,
+       d.attributes::text AS attributes, h.score
 FROM (SELECT count(*) AS ref_count FROM ref) r
 LEFT JOIN LATERAL (
-  SELECT n.id, n.content, n.source_type, n.source_id, n.chunk_index, n.metadata, n.attributes,
-         max(${scoreExpr}) AS score
+  SELECT n.id, max(${scoreExpr}) AS score
   FROM ${vecSource}
   CROSS JOIN LATERAL (
           ${neighbours}
   ) n
   ${where}
-  GROUP BY n.id, n.content, n.source_type, n.source_id, n.chunk_index, n.metadata, n.attributes
+  GROUP BY n.id
   ORDER BY max(${scoreExpr}) DESC, n.id
   LIMIT $${limIdx}
 ) h ON true
+LEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1
+ORDER BY h.score DESC NULLS LAST, h.id
 `;
   return { sql, params };
 }

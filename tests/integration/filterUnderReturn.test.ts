@@ -127,6 +127,7 @@ const EXACT_PATH_INDEXES = [
   "idx_rag_tenant",
   "idx_rag_source",
   "idx_rag_source_created",
+  "idx_rag_tenant_created",
 ];
 
 async function dropExactPaths(testDb: TestDb): Promise<void> {

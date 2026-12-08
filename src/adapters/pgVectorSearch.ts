@@ -5,6 +5,8 @@ import { toRankedCandidate } from "./sqlHelpers.js";
 import { buildVectorSearchSql } from "./vectorOnlySql.js";
 import { buildReferenceVectorSql } from "./vectorRefSql.js";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type SqlBuilder = (p: VectorSearchParams, iterative: boolean) => { sql: string; params: unknown[] };
 
 /** SQL builders, injectable so tests can fake them. */
@@ -34,6 +36,15 @@ export async function vectorSearch(
     throw new Error("vectorSearch requires exactly one of embeddingStr or reference");
   }
   if (p.embeddingStr !== undefined) ctx.checkEmbedding(p.embeddingStr);
+  // source_id is a uuid column: a non-UUID id cannot exist, so report it as not found instead of
+  // letting Postgres raise a raw cast error.
+  if (p.reference && !UUID_RE.test(p.reference.sourceId)) {
+    throw new ReferenceNotFoundError(
+      p.reference.sourceType,
+      p.reference.sourceId,
+      p.reference.chunkIndex,
+    );
+  }
 
   const { sql, params } = p.reference
     ? builders.reference(p, ctx.iterative)
@@ -55,10 +66,6 @@ export async function vectorSearch(
     }
   }
 
-  return rows
-    .filter((row) => row.id != null)
-    .map((row) => ({
-      ...toRankedCandidate(row),
-      ...(row.chunk_index != null ? { chunkIndex: String(row.chunk_index) } : {}),
-    }));
+  // toRankedCandidate maps chunk_index when present.
+  return rows.filter((row) => row.id != null).map(toRankedCandidate);
 }

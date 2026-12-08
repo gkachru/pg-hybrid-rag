@@ -1,8 +1,9 @@
-import { CapabilityUnsupportedError } from "./errors.js";
+import { AttributeFiltersUnsupportedError, CapabilityUnsupportedError } from "./errors.js";
 import { toRagResult } from "./fusionShared.js";
 import { assertValidFilter } from "./metadata/filterSchema.js";
 import type {
   RagResult,
+  RankedCandidate,
   SimilarToOptions,
   SourceReference,
   VectorQueryDeps,
@@ -11,8 +12,11 @@ import type {
 } from "./types.js";
 
 const DEFAULT_TOP_K = 5;
+/** Upper bound on topK for the vector-only paths (reference mode "all" runs one scan per chunk). */
+export const MAX_VECTOR_TOP_K = 1000;
 
-function requireVectorSearch(deps: VectorQueryDeps) {
+/** Returns the bound `vectorSearch`, or throws CapabilityUnsupportedError when the adapter lacks it. */
+export function requireVectorSearch(deps: VectorQueryDeps) {
   const search = deps.db.vectorSearch?.bind(deps.db);
   if (!search) throw new CapabilityUnsupportedError("vectorSearch");
   return search;
@@ -38,17 +42,28 @@ function commonParams(
   "tenantId" | "limit" | "minScore" | "sourceTypes" | "sourceIds" | "languages" | "attributeFilter"
 > {
   const topK = options?.topK ?? DEFAULT_TOP_K;
-  if (!(Number.isInteger(topK) && topK > 0)) {
-    throw new Error(`topK must be a positive integer (got ${topK})`);
+  if (!(Number.isInteger(topK) && topK > 0 && topK <= MAX_VECTOR_TOP_K)) {
+    throw new Error(`topK must be an integer between 1 and ${MAX_VECTOR_TOP_K} (got ${topK})`);
   }
-  const attributeFilter =
-    options?.filter !== undefined
-      ? assertValidFilter(options.filter, { limits: deps.filterLimits })
-      : undefined;
+  const minScore = options?.vectorMinScore ?? 0;
+  if (typeof minScore !== "number" || !Number.isFinite(minScore) || minScore < -1 || minScore > 1) {
+    throw new Error(`vectorMinScore must be a number between -1 and 1 (got ${minScore})`);
+  }
+  let attributeFilter: VectorSearchParams["attributeFilter"];
+  if (options?.filter !== undefined) {
+    // Fail closed: an adapter that does not declare vector-path filter support may ignore it.
+    if (deps.db.supportsVectorAttributeFilters !== true) {
+      throw new AttributeFiltersUnsupportedError(
+        "Attribute filters are not supported by the configured database's vectorSearch " +
+          "(set supportsVectorAttributeFilters = true once it applies VectorSearchParams.attributeFilter)",
+      );
+    }
+    attributeFilter = assertValidFilter(options.filter, { limits: deps.filterLimits });
+  }
   return {
     tenantId: deps.tenantId,
     limit: topK,
-    minScore: options?.vectorMinScore ?? 0,
+    minScore,
     sourceTypes: options?.sourceTypes,
     sourceIds: options?.sourceIds,
     languages: options?.languages,
@@ -56,11 +71,9 @@ function commonParams(
   };
 }
 
-function toResults(rows: Awaited<ReturnType<NonNullable<VectorQueryDeps["db"]["vectorSearch"]>>>) {
-  return rows.map((c): RagResult => {
-    const r = toRagResult(c, c.score ?? 0);
-    return c.chunkIndex !== undefined ? { ...r, chunkIndex: c.chunkIndex } : r;
-  });
+function toResults(rows: RankedCandidate[]): RagResult[] {
+  // toRagResult carries chunkIndex through when the candidate has one.
+  return rows.map((c) => toRagResult(c, c.score ?? 0));
 }
 
 /** Vector-only search by a caller-supplied embedding. Score = cosine similarity. */
@@ -76,6 +89,13 @@ export async function searchByVector(
   return toResults(rows);
 }
 
+function resolveExcludeSelf(ex: SimilarToOptions["excludeSelf"]): "source" | "chunk" | undefined {
+  if (ex === undefined || ex === true || ex === "source") return "source";
+  if (ex === false) return undefined;
+  if (ex === "chunk") return "chunk";
+  throw new Error(`excludeSelf must be true, false, "source" or "chunk" (got ${String(ex)})`);
+}
+
 /** Nearest neighbours of a stored source/chunk. Excludes the reference's own source by default. */
 export async function similarTo(
   deps: VectorQueryDeps,
@@ -84,8 +104,7 @@ export async function similarTo(
 ): Promise<RagResult[]> {
   const search = requireVectorSearch(deps);
   const common = commonParams(deps, options);
-  const ex = options?.excludeSelf;
-  const excludeSelf = ex === undefined || ex === true ? "source" : ex === false ? undefined : ex;
+  const excludeSelf = resolveExcludeSelf(options?.excludeSelf);
   const rows = await search({
     ...common,
     reference: {

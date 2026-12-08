@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { CapabilityUnsupportedError } from "../src/errors.js";
+import { AttributeFiltersUnsupportedError, CapabilityUnsupportedError } from "../src/errors.js";
 import type { RagDatabase } from "../src/interfaces.js";
 import type { RankedCandidate, VectorQueryDeps, VectorSearchParams } from "../src/types.js";
-import { searchByVector, similarTo } from "../src/vectorQueries.js";
+import { MAX_VECTOR_TOP_K, searchByVector, similarTo } from "../src/vectorQueries.js";
 
 const hit: RankedCandidate = {
   id: "1",
@@ -15,10 +15,11 @@ const hit: RankedCandidate = {
   score: 0.93,
 };
 
-function makeDeps(rows: RankedCandidate[] = [hit], withVectorSearch = true) {
+function makeDeps(rows: RankedCandidate[] = [hit], withVectorSearch = true, vectorFilters = true) {
   const seen: VectorSearchParams[] = [];
   const db = {
     hybridSearch: async () => ({ vectorRows: [], keywordRows: [], ftsRows: [] }),
+    ...(vectorFilters ? { supportsVectorAttributeFilters: true } : {}),
     ...(withVectorSearch
       ? {
           vectorSearch: async (p: VectorSearchParams) => {
@@ -140,5 +141,58 @@ describe("similarTo", () => {
   it("returns [] when the adapter finds no hits", async () => {
     const { deps } = makeDeps([]);
     expect(await similarTo(deps, ref)).toEqual([]);
+  });
+});
+
+describe("vector-path input checks (security/robustness review)", () => {
+  const ref = { sourceType: "faq", sourceId: "u1" };
+  const filter = { ns: "acl", key: "team", op: "equals", value: "x" } as never;
+
+  it("fails closed when the adapter does not declare vector-path filter support", async () => {
+    const { deps, seen } = makeDeps([hit], true, false);
+    await expect(searchByVector(deps, [1], { filter })).rejects.toBeInstanceOf(
+      AttributeFiltersUnsupportedError,
+    );
+    await expect(similarTo(deps, ref, { filter })).rejects.toBeInstanceOf(
+      AttributeFiltersUnsupportedError,
+    );
+    expect(seen).toHaveLength(0);
+    // Without a filter the same adapter still works.
+    expect(await searchByVector(deps, [1])).toHaveLength(1);
+  });
+
+  it("passes the validated filter through when the adapter supports it", async () => {
+    const { deps, seen } = makeDeps();
+    await searchByVector(deps, [1], { filter });
+    expect(seen[0]?.attributeFilter).toBeDefined();
+  });
+
+  it("caps topK at MAX_VECTOR_TOP_K", async () => {
+    const { deps, seen } = makeDeps();
+    await searchByVector(deps, [1], { topK: MAX_VECTOR_TOP_K });
+    for (const topK of [MAX_VECTOR_TOP_K + 1, 1e20, 0, 1.5]) {
+      await expect(searchByVector(deps, [1], { topK })).rejects.toThrow("topK");
+    }
+    expect(seen).toHaveLength(1);
+  });
+
+  it("rejects a vectorMinScore outside [-1, 1] or non-finite", async () => {
+    const { deps, seen } = makeDeps();
+    for (const vectorMinScore of [Number.NaN, 1.01, -1.01, Number.POSITIVE_INFINITY]) {
+      await expect(searchByVector(deps, [1], { vectorMinScore })).rejects.toThrow("vectorMinScore");
+    }
+    await searchByVector(deps, [1], { vectorMinScore: -1 });
+    await searchByVector(deps, [1], { vectorMinScore: 1 });
+    expect(seen).toHaveLength(2);
+  });
+
+  it("rejects an unknown excludeSelf instead of silently disabling exclusion", async () => {
+    const { deps, seen } = makeDeps();
+    await expect(similarTo(deps, ref, { excludeSelf: "foo" as never })).rejects.toThrow(
+      "excludeSelf",
+    );
+    expect(seen).toHaveLength(0);
+    await similarTo(deps, ref, { excludeSelf: "source" });
+    expect(seen[0]?.excludeSelf).toBe("source");
   });
 });

@@ -16,7 +16,7 @@ import type {
   VectorSearchParams,
 } from "../types.js";
 import { TsvectorFts } from "./fts/TsvectorFts.js";
-import type { PgContext } from "./pgContext.js";
+import { type PgContext, withTransaction } from "./pgContext.js";
 import { exportVectors as pgExportVectors } from "./pgExport.js";
 import { deleteOlderThan as pgDeleteOlderThan } from "./pgRetention.js";
 import { vectorSearch as pgVectorSearch } from "./pgVectorSearch.js";
@@ -298,6 +298,9 @@ export class PostgresRagDatabase implements RagDatabase {
     return this.fts.supportsAttributeFilters === true;
   }
 
+  /** The vector-only SQL applies attribute filters through buildFilters, whatever the FTS strategy. */
+  readonly supportsVectorAttributeFilters = true;
+
   async hybridSearch(params: HybridSearchParams): Promise<{
     vectorRows: RankedCandidate[];
     keywordRows: RankedCandidate[];
@@ -428,27 +431,12 @@ export class PostgresRagDatabase implements RagDatabase {
     sql: string,
     params: unknown[],
   ): Promise<Record<string, unknown>[]> {
-    if (!this.manageTransaction) {
-      // Ambient-transaction mode: apply the GUCs (still is_local=true, scoped to the consumer's
-      // transaction) and run the SELECT directly, with no transaction control of our own.
+    // In ambient-transaction mode the GUCs (still is_local=true) are scoped to the consumer's
+    // transaction and we issue no transaction control of our own.
+    return withTransaction(client, this.manageTransaction, async () => {
       await this.applyGucs(client, gucs);
       return client.query<Record<string, unknown>>(sql, params);
-    }
-
-    await client.query("BEGIN", []);
-    try {
-      await this.applyGucs(client, gucs);
-      const rows = await client.query<Record<string, unknown>>(sql, params);
-      await client.query("COMMIT", []);
-      return rows;
-    } catch (err) {
-      try {
-        await client.query("ROLLBACK", []);
-      } catch {
-        // ignore rollback failure; surface the original error
-      }
-      throw err;
-    }
+    });
   }
 
   /**
@@ -570,22 +558,7 @@ export class PostgresRagDatabase implements RagDatabase {
       };
 
       // Ambient-transaction mode: run inside the consumer's open transaction, no control of our own.
-      if (!this.manageTransaction) {
-        return runReplace();
-      }
-
-      await client.query("BEGIN", []);
-      try {
-        await runReplace();
-        await client.query("COMMIT", []);
-      } catch (err) {
-        try {
-          await client.query("ROLLBACK", []);
-        } catch {
-          // ignore rollback failure; surface the original error
-        }
-        throw err;
-      }
+      await withTransaction(client, this.manageTransaction, runReplace);
     });
   }
 

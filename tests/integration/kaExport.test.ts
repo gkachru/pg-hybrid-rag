@@ -1,8 +1,9 @@
 /**
  * Knowledge-agents vector export against a live Postgres: PostgresRagDatabase.exportVectors.
  *
- * (a) Index use: the REAL single-source_type export statement (captured by pgHarness) is EXPLAINed
- *     and must use idx_rag_source_created (migration 023) and never seq-scan rag_documents.
+ * (a) Index use: the REAL export statement (captured by pgHarness) is EXPLAINed for one type, several
+ *     types and all types. It must use idx_rag_source_created (migration 023; idx_rag_tenant_created,
+ *     migration 024, for all types), never seq-scan rag_documents, and contain no Sort node.
  * (b) Paging: walking the keyset in 3 pages returns every row exactly once, in (created_at, id)
  *     order, even when several rows share one microsecond created_at.
  * (c) RLS: under a non-superuser role, tenant B exports nothing of tenant A.
@@ -29,6 +30,7 @@ import {
   SQL_DIR,
   seed,
   seqScannedRelations,
+  sortNodeTypes,
   type TestDb,
   usedIndexes,
   uuid,
@@ -109,19 +111,91 @@ describe.skipIf(!RUN_INTEGRATION)("exportVectors (live Postgres)", () => {
     await dropTestDb(testDb, DB);
   });
 
-  test("single-type export uses idx_rag_source_created, no seq scan", async () => {
+  /**
+   * EXPLAIN the REAL export statement for one page. `hide` drops the btrees that must NOT be used,
+   * so the planner has to reach the intended index; the plan must then be an ordered LIMIT scan
+   * (no seq scan, and no Sort / Incremental Sort node anywhere: a sort means the whole remaining
+   * window is read and sorted for every page).
+   */
+  async function expectOrderedScan(
+    label: string,
+    sourceTypes: string[] | undefined,
+    mustUse: string,
+    hide: string[],
+    after?: { createdAt: string; id: string },
+  ): Promise<void> {
     testDb.reset();
     const rows = await db.exportVectors({
       tenantId: TENANT,
-      sourceTypes: ["doc"],
+      sourceTypes,
       createdBefore: BEFORE,
+      after,
       limit: PAGE,
     });
-    expect(rows.length).toBe(PAGE);
+    expect(rows.length, label).toBe(PAGE);
     const q = pickCaptured(testDb.captured, (t) => t.includes("ORDER BY created_at, id"));
-    const plan = await explain(testDb.sql, q.text, q.params, ["idx_rag_tenant", "idx_rag_source"]);
-    expect(usedIndexes(plan)).toContain("idx_rag_source_created");
-    expect(seqScannedRelations(plan)).not.toContain("rag_documents");
+    // enable_sort = off: on a 60-row table a Sort is cheap enough to be chosen anyway, so penalize
+    // it; a Sort that survives then means the statement shape cannot be served in index order.
+    const plan = await explain(testDb.sql, q.text, q.params, hide, ["enable_sort = off"]);
+    expect(usedIndexes(plan), label).toContain(mustUse);
+    expect(seqScannedRelations(plan), label).not.toContain("rag_documents");
+    expect(sortNodeTypes(plan), `${label}: plan must not contain a Sort`).toEqual([]);
+  }
+
+  async function firstKey(): Promise<{ createdAt: string; id: string }> {
+    const rows = await db.exportVectors({
+      tenantId: TENANT,
+      createdBefore: BEFORE,
+      limit: 5,
+    });
+    const last = rows[rows.length - 1];
+    return { createdAt: last.createdAtText, id: last.id };
+  }
+
+  test("single-type export uses idx_rag_source_created in order: no seq scan, no Sort", async () => {
+    const hide = ["idx_rag_tenant", "idx_rag_source", "idx_rag_tenant_created"];
+    await expectOrderedScan("first page", ["doc"], "idx_rag_source_created", hide);
+    await expectOrderedScan(
+      "after cursor",
+      ["doc"],
+      "idx_rag_source_created",
+      hide,
+      await firstKey(),
+    );
+  });
+
+  test("multi-type export is one ordered scan per type merged: no seq scan, no Sort", async () => {
+    const hide = ["idx_rag_tenant", "idx_rag_source", "idx_rag_tenant_created"];
+    await expectOrderedScan("first page", ["doc", "faq"], "idx_rag_source_created", hide);
+    await expectOrderedScan(
+      "after cursor",
+      ["doc", "faq"],
+      "idx_rag_source_created",
+      hide,
+      await firstKey(),
+    );
+  });
+
+  test("all-types export uses idx_rag_tenant_created (migration 024): no seq scan, no Sort", async () => {
+    const hide = ["idx_rag_tenant", "idx_rag_source", "idx_rag_source_created"];
+    await expectOrderedScan("first page", undefined, "idx_rag_tenant_created", hide);
+    await expectOrderedScan(
+      "after cursor",
+      undefined,
+      "idx_rag_tenant_created",
+      hide,
+      await firstKey(),
+    );
+  });
+
+  test("multi-type export returns each row once, in order, across pages", async () => {
+    const pages = await walk(db, TENANT, ["doc", "faq", "doc"]);
+    const all = pages.flat();
+    expect(all.length).toBe(TOTAL);
+    expect(new Set(all.map((r) => r.id)).size).toBe(TOTAL);
+    const truth = await testDb.sql`
+      SELECT id FROM rag_documents WHERE tenant_id = ${TENANT} ORDER BY created_at, id`;
+    expect(all.map((r) => r.id)).toEqual(truth.map((r) => r.id as string));
   });
 
   test("3 pages, no gaps or duplicates, rows share one microsecond created_at", async () => {

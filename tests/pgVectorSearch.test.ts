@@ -42,7 +42,11 @@ function setup(rows: Record<string, unknown>[], iterative = false) {
 }
 
 const base: VectorSearchParams = { tenantId: "t", limit: 5, minScore: 0 };
-const ref = { sourceType: "faq", sourceId: "u1", mode: "all" as const };
+const ref = {
+  sourceType: "faq",
+  sourceId: "00000000-0000-4000-8000-000000000001",
+  mode: "all" as const,
+};
 
 describe("pgVectorSearch.vectorSearch", () => {
   test("test_gucs_via_runTuned", async () => {
@@ -94,6 +98,14 @@ describe("pgVectorSearch.vectorSearch", () => {
     );
     expect(calls.runTuned[0]?.sql).toBe("REF");
     expect(calls.checked).toEqual([]);
+  });
+
+  test("non-UUID reference id is ReferenceNotFoundError without a query", async () => {
+    const { ctx, builders, calls } = setup([]);
+    await expect(
+      vectorSearch(ctx, { ...base, reference: { ...ref, sourceId: "not-a-uuid" } }, builders),
+    ).rejects.toBeInstanceOf(ReferenceNotFoundError);
+    expect(calls.runTuned).toHaveLength(0);
   });
 
   test("reference found with no hits returns []", async () => {

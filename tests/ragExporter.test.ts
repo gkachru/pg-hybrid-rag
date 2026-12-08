@@ -9,14 +9,14 @@ const before = new Date("2026-12-01T00:00:00Z");
 
 function row(i: number): ExportRow {
   return {
-    id: `id${i}`,
+    id: `00000000-0000-4000-8000-00000000000${i}`,
     sourceType: "faq",
     sourceId: `s${i}`,
     chunkIndex: "0",
     embedding: [i],
     metadata: {},
     createdAt: new Date(2026, 10, 1, 0, 0, i),
-    createdAtText: `2026-11-01 00:00:0${i}.5+00`,
+    createdAtText: `2026-11-01T00:00:0${i}.500000Z`,
   };
 }
 
@@ -53,12 +53,15 @@ describe("RagExporter", () => {
     const ex = new RagExporter({ tenantId: "t", db });
     const p1 = await ex.exportVectors({ createdBefore: before, pageSize: 2 });
     expect(calls[0].limit).toBe(3);
-    expect(p1.rows.map((r) => r.id)).toEqual(["id1", "id2"]);
+    expect(p1.rows.map((r) => r.id)).toEqual([
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002",
+    ]);
     expect("createdAtText" in p1.rows[0]).toBe(false);
     expect(p1.nextCursor).not.toBeNull();
     const c = decodeCursor(p1.nextCursor as string, windowKey({ createdBefore: before }));
-    expect(c.id).toBe("id2");
-    expect(c.createdAt).toBe("2026-11-01 00:00:02.5+00");
+    expect(c.id).toBe("00000000-0000-4000-8000-000000000002");
+    expect(c.createdAt).toBe("2026-11-01T00:00:02.500000Z");
 
     const last = await fakeDb([row(1), row(2)]).db;
     const p2 = await new RagExporter({ tenantId: "t", db: last }).exportVectors({
@@ -72,8 +75,8 @@ describe("RagExporter", () => {
   test("cursor passes keyset to db", async () => {
     const { db, calls } = fakeDb([]);
     const token = encodeCursor({
-      createdAt: "2026-11-01 00:00:02.5+00",
-      id: "id2",
+      createdAt: "2026-11-01T00:00:02.500000Z",
+      id: "00000000-0000-4000-8000-000000000002",
       window: windowKey({ createdBefore: before, sourceTypes: ["faq"] }),
     });
     await new RagExporter({ tenantId: "t", db }).exportVectors({
@@ -81,7 +84,10 @@ describe("RagExporter", () => {
       sourceTypes: ["faq"],
       cursor: token,
     });
-    expect(calls[0].after).toEqual({ createdAt: "2026-11-01 00:00:02.5+00", id: "id2" });
+    expect(calls[0].after).toEqual({
+      createdAt: "2026-11-01T00:00:02.500000Z",
+      id: "00000000-0000-4000-8000-000000000002",
+    });
   });
 
   test("test_window_mismatch", async () => {
