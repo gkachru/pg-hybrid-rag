@@ -6,11 +6,14 @@ This page lists every error class exported from `pg-hybrid-rag`: where it is def
 import {
   AttributeFiltersUnsupportedError,
   AttributeValidationError,
+  CapabilityUnsupportedError,
   EmbeddingApiError,
   EmbeddingResponseError,
   FilterModelApiError,
   FilterModelResponseError,
   FilterValidationError,
+  InvalidCursorError,
+  ReferenceNotFoundError,
 } from "pg-hybrid-rag";
 ```
 
@@ -20,6 +23,9 @@ All classes extend `Error` and set `name` to the class name, so `instanceof` and
 |-------|-----------|--------------|-------------|
 | [`AttributeFiltersUnsupportedError`](#attributefiltersunsupportederror) | `RagPipeline`, `PostgresRagDatabase` | none | No |
 | [`AttributeValidationError`](#attributevalidationerror) | `RagIndexer.index`, `normalizeAttributes` | `issues: string[]` | No |
+| [`CapabilityUnsupportedError`](#capabilityunsupportederror) | `RagPipeline`, `RagIndexer`, `RagExporter` | none | No |
+| [`ReferenceNotFoundError`](#referencenotfounderror) | `similarTo`, `findNearDuplicates` | none | No |
+| [`InvalidCursorError`](#invalidcursorerror) | `RagExporter.exportVectors` | none | No |
 | [`FilterValidationError`](#filtervalidationerror) | `RagPipeline.search`, `assertValidFilter` | `errors: string[]` | No |
 | [`EmbeddingApiError`](#embeddingapierror) | `OpenAiCompatibleEmbedder` | `status: number` | For 429 and 5xx |
 | [`EmbeddingResponseError`](#embeddingresponseerror) | `OpenAiCompatibleEmbedder` | none | No |
@@ -140,6 +146,24 @@ Thrown when the endpoint returns a successful status but the body is not the exp
 Fields: `message`, `name`.
 
 Retry: no, and the filter model does not retry it. Inside `RagPipeline` it is handled like `FilterModelApiError`: the search continues without a generated filter.
+
+## CapabilityUnsupportedError
+
+Module: `src/errors.ts`.
+
+Thrown when the configured `RagDatabase` does not implement an optional member the call needs: `vectorSearch` (`searchByVector`, `similarTo`, `findNearDuplicates`), `deleteOlderThan` (`RagIndexer.deleteOlderThan`) or `exportVectors` (`RagExporter`). The constructor takes the capability name; the message is `RagDatabase does not support <capability>`. Retry: no. Use an adapter that implements the member, such as `PostgresRagDatabase`.
+
+## ReferenceNotFoundError
+
+Module: `src/errors.ts`.
+
+Thrown when the source (or the explicit chunk) named by a `SourceReference` has no rows for the tenant. Constructor: `(sourceType, sourceId, chunkIndex?)`; the message is `Reference not found: <sourceType>/<sourceId>` with `#<chunkIndex>` appended when a chunk was given. Retry: no, unless the source is indexed in between.
+
+## InvalidCursorError
+
+Module: `src/errors.ts`.
+
+Thrown when an export cursor is malformed or was issued for a different export window (different `sourceTypes`, `createdAfter` or `createdBefore`). The message is `Invalid export cursor: <reason>`. Retry: no. Restart the export without a cursor.
 
 ## Other errors
 

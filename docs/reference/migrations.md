@@ -1,6 +1,6 @@
 # Migrations
 
-This page specifies `ragMigrate`, its options, how it tracks and applies the SQL files shipped in the package's `sql/` directory, and what each migration (001-022) does.
+This page specifies `ragMigrate`, its options, how it tracks and applies the SQL files shipped in the package's `sql/` directory, and what each migration (001-023) does.
 
 ```ts
 import { createRequire } from "node:module";
@@ -143,8 +143,24 @@ The extensions themselves (pgvector, pg_trgm and the optional ones) must be inst
 | `021_force_rls.sql` | `rls` | Sets `FORCE ROW LEVEL SECURITY` on `rag_documents`, `rag_stop_words`, `rag_synonyms` and `rag_metadata_registry`, so the tenant policies also apply to the table owner. Superusers and roles with `BYPASSRLS` remain exempt. |
 | `022_rls_empty_tenant.sql` | `rls` | Drops and recreates the four tenant policies (`rag_documents_tenant_isolation`, `rag_stop_words_tenant_isolation`, `rag_synonyms_tenant_isolation`, `rag_metadata_registry_tenant_isolation`) with `USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)`. An empty setting, which a session reports after a transaction-local `set_config` has ended, then matches no rows instead of failing the `::uuid` cast. Also replaces the older single-argument policy form. |
 
+| `023_created_at_index.sql` | Always | Creates `idx_rag_source_created (tenant_id, source_type, created_at, id)` for keyset export (`RagExporter`) and age-based deletes (`deleteOlderThan`). |
+
 Notes:
 
+- Migration 023 builds a plain `CREATE INDEX`, which blocks writes to `rag_documents` until it finishes (reads continue). On a large existing table, build it first without that lock, outside the migration, because `CREATE INDEX CONCURRENTLY` cannot run inside the migration's transaction:
+
+  ```sql
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_rag_source_created
+    ON rag_documents (tenant_id, source_type, created_at, id);
+  ```
+
+  The migration's `IF NOT EXISTS` then skips it. A failed concurrent build leaves an invalid index that `IF NOT EXISTS` would silently accept, so verify it before running the migration:
+
+  ```sql
+  SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_rag_source_created'::regclass;
+  ```
+
+  If this returns `false`, run `DROP INDEX idx_rag_source_created` and build it again.
 - Migrations 008, 013 and 014 each run an `UPDATE` over every row of `rag_documents` (013 only where `content_normalized` is null, which is every row on first run); on a large existing table this takes time and rewrites each row.
 - Migrations 013 and 016 create indexes inside the migration. On a large existing table, you can build the same index first with `CREATE INDEX CONCURRENTLY` and the same name; the migration's `IF NOT EXISTS` then skips it. For 013, the `content_normalized` column must exist first: add it with `ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS content_normalized TEXT` before building the index (the migration's `ADD COLUMN IF NOT EXISTS` then skips it too).
 - Migration 007 uses `CREATE POLICY` without `OR REPLACE`. A database that already recorded 007 keeps its existing policies until migration 022 recreates them.

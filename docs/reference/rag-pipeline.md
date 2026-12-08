@@ -74,7 +74,7 @@ Runs a search and returns the ranked results. Equivalent to `(await searchWithDi
 | `query` | `string` | The user's query text. |
 | `options` | `RagSearchOptions` | See [Search options](#search-options). `language` (or a single-entry `languages`) is required in practice. |
 
-Returns `RagResult[]`, best first. Each result has `content`, `sourceType`, `sourceId`, `score`, `metadata` and `attributes`; see [Types](/reference/types). `score` is the fusion score, or the reranker's score when reranking ran.
+Returns `RagResult[]`, best first. Each result has `content`, `sourceType`, `sourceId`, `score`, `metadata` and `attributes`, plus `chunkIndex`, `legScores` and `legRanks`; see [Types](/reference/types). `score` is the fusion score, or the reranker's score when reranking ran. `legScores` are the raw per-leg scores and `legRanks` the 1-based per-leg ranks for the legs (`vector`, `keyword`, `fts`) that returned the chunk.
 
 ### searchWithDiagnostics()
 
@@ -105,6 +105,87 @@ const { results, diagnostics } = await pipeline.searchWithDiagnostics(
 if (diagnostics.generatedFilterStatus === "invalid") {
   logger.warn({ errors: diagnostics.generatedFilterErrors }, "Generated filter dropped");
 }
+```
+
+### searchByVector()
+
+<!-- no-check -->
+```ts
+searchByVector(vector: number[], options?: VectorSearchOptions): Promise<RagResult[]>
+```
+
+Vector-only search with a caller-supplied embedding. It does not embed anything and does not run the keyword or full-text legs, so no query preparation (normalization, stop words, synonyms) applies. `score` is cosine similarity (not a fusion score), results are best first, and `legScores` / `legRanks` are not set.
+
+| Option (`VectorSearchOptions`) | Type | Default | Description |
+|---|---|---|---|
+| `topK` | `number` | `5` | Maximum results. Positive integer. |
+| `vectorMinScore` | `number` | `0` | Minimum cosine similarity. Unlike hybrid `search`, the default is `0`, not `0.8`. |
+| `sourceTypes`, `sourceIds`, `languages` | `string[]` | none | Scope filters. Values must not contain a comma. |
+| `filter` | `FilterExpression` | none | Attribute filter, validated against `filterLimits` before any SQL. |
+
+Throws:
+
+- `CapabilityUnsupportedError` when `db.vectorSearch` is not implemented.
+- `Error` when `vector` is empty or holds a non-finite number, or `topK` is not a positive integer.
+- `FilterValidationError` when `filter` is invalid.
+- With `PostgresRagDatabase`, an error when the vector length does not match `embeddingDimensions` (if set).
+
+```ts
+const queryVector: number[] = await embedder.embedQuery("how do I reset my password");
+const similar = await pipeline.searchByVector(queryVector, { topK: 5, vectorMinScore: 0.5 });
+```
+
+### similarTo()
+
+<!-- no-check -->
+```ts
+similarTo(ref: SourceReference, options?: SimilarToOptions): Promise<RagResult[]>
+```
+
+Nearest neighbors of an already-indexed source or chunk, using its stored embeddings. Accepts the same options as `searchByVector` plus `excludeSelf`.
+
+| `SourceReference` field | Type | Description |
+|---|---|---|
+| `sourceType`, `sourceId` | `string` | The reference source. |
+| `chunkIndex` | `string` | Use this chunk only. |
+| `reference` | `"all" \| "mean" \| "first"` | Default `"all"`. `"all"` searches with every chunk of the source and keeps each hit's best score; `"mean"` searches with the average of the source's embeddings; `"first"` uses chunk `"0"`. |
+
+`excludeSelf` is `true` or `"source"` (default) to omit chunks of the reference source, `"chunk"` to omit only the reference chunk, `false` to keep them.
+
+Cost: `"all"` runs one nearest-neighbor lookup per chunk of the reference source, so its cost grows with the number of chunks. For long sources, `"mean"` or `"first"` is cheaper.
+
+Throws the same errors as `searchByVector` (except vector validation), and `ReferenceNotFoundError` when the reference source or chunk has no rows for the tenant.
+
+```ts
+const related = await pipeline.similarTo(
+  { sourceType: "faq", sourceId: "u1", reference: "mean" },
+  { topK: 5, excludeSelf: "source" },
+);
+```
+
+### findNearDuplicates()
+
+<!-- no-check -->
+```ts
+findNearDuplicates(ref: VectorReference, options: NearDuplicateOptions): Promise<NearDuplicate[]>
+```
+
+Finds sources whose best chunk scores at or above `threshold` against the reference. `ref` is `{ vector }` or a `SourceReference`. Results hold one entry per source (its best chunk), highest score first. A source reference never returns its own source.
+
+| `NearDuplicateOptions` field | Type | Default | Description |
+|---|---|---|---|
+| `threshold` | `number` | required | Cosine similarity from `0` to `1`. |
+| `limit` | `number` | `10` | Maximum entries. Positive integer. |
+| `sourceTypes` | `string[]` | none | Restrict candidates. |
+| `filter` | `FilterExpression` | none | Attribute filter. |
+
+The method fetches up to `limit * 5` chunks (capped at 1000) and groups them by source, so when many chunks of one source match, fewer than `limit` entries can come back even though more qualifying sources exist. Source references are searched with `reference: "all"` (the `reference` field of `ref` is overridden), so the `"all"` cost note above applies. Throws `CapabilityUnsupportedError`, `ReferenceNotFoundError`, or `Error` for an invalid `threshold` or `limit`.
+
+```ts
+const duplicates = await pipeline.findNearDuplicates(
+  { sourceType: "faq", sourceId: "u1" },
+  { threshold: 0.95 },
+);
 ```
 
 ## Search options
@@ -156,6 +237,8 @@ The fusion functions are also exported as `applyRRF` and `applyLinearFusion`; se
 | `rerankerMinRelativeScore` | `number` | `0.01` | Drop reranked results scoring below this fraction of the top reranked score. Skipped when the top score is not positive. `0` disables it. |
 | `rerankerMinAbsoluteScore` | `number` | `0` | Drop reranked results scoring below this value, in the reranker's own units. `0` (or any value not above 0) disables it. |
 
+Per-leg stats and reranking: rerankers usually return new objects, which drop `legScores` and `legRanks`. After the reranker returns, the pipeline copies both fields back from the fused candidate with the same `sourceType`, `sourceId` and `chunkIndex`. Limits: a result without a `chunkIndex`, or one whose key matches no fused candidate (for example a reranker that rewrites `sourceId` or `chunkIndex`), gets nothing back; a field the reranker already set is kept. The restored values describe the fusion step, not the reranker: `score` is the reranker's.
+
 The reranker is called as `reranker.rerank(naturalQuery, candidates, topK)`. The pipeline drops results that do not clear both active floors, sorts the rest by reranker score descending, and keeps the first `topK`, so it returns at most `topK` results even when the reranker returns more.
 
 ### Metadata auto-filter
@@ -200,6 +283,8 @@ Stop words, synonyms, the config normalizer and the segmenter never touch the em
 | | `autoFilter` is set without both `filterModel` and `metadataCatalog` | `Error` starting `autoFilter requires both` |
 | | The stop-word or synonym provider rejects | The provider's error |
 | | The embedder rejects | The embedder's error, for example `EmbeddingApiError` |
+| `searchByVector`, `similarTo`, `findNearDuplicates` | `db.vectorSearch` is not implemented | `CapabilityUnsupportedError` |
+| `similarTo`, `findNearDuplicates` | The reference source or chunk does not exist for the tenant | `ReferenceNotFoundError` |
 | | The database rejects | The database's error. `PostgresRagDatabase` throws an `AggregateError` when any leg fails, including a comma in a `sourceTypes`, `sourceIds` or `languages` value. |
 
 These failures do not throw:
@@ -208,7 +293,7 @@ These failures do not throw:
 |---|---|
 | Filter model or catalog throws, or `filterTimeoutMs` expires | `generatedFilterStatus: "error"`, one `logger.warn`, search continues without the generated filter. |
 | Generated filter fails validation | `generatedFilterStatus: "invalid"`, one `logger.warn`, search continues without it. |
-| Reranker throws | One `logger.warn` (`Reranker failed, falling back to RRF results`), the first `topK` fused results returned. |
+| Reranker throws | One `logger.warn` (`Reranker failed, falling back to RRF results`), the first `topK` fused results returned with their `legScores` and `legRanks` intact. |
 
 ## Tracing
 

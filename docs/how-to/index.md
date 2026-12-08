@@ -20,6 +20,8 @@ have the basics working. If you're new to the library, start with the
 |---|---|
 | [Chunk and index documents](/how-to/index-documents) | Split documents, index them, re-index and delete them. |
 | [Manage stop words and synonyms](/how-to/stop-words-and-synonyms) | Tune query terms per tenant and language. |
+| [Delete old data with retention](/how-to/retention) | Remove rows past a retention window in batches. |
+| [Export stored vectors](/how-to/export-vectors) | Page through stored embeddings for an external system. |
 
 ## Search
 

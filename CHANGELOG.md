@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.7.0 (unreleased draft)
+
+### Added
+
+- Vector-only queries on `RagPipeline`: `searchByVector(vector, options)`, `similarTo(ref, options)`
+  (reference mode `all` / `mean` / `first`, `excludeSelf`) and `findNearDuplicates(ref, options)`.
+  Each needs an adapter that implements `RagDatabase.vectorSearch`; otherwise it throws
+  `CapabilityUnsupportedError`.
+- `RagIndexer.index(..., { embeddings })`: supply precomputed vectors, one per chunk.
+- `RagIndexer.deleteOlderThan(sourceTypes, olderThan, { batchSize })`: batched retention delete.
+- `RagExporter.exportVectors(options)`: keyset-paginated export of stored embeddings with an opaque
+  cursor.
+- Optional `RagDatabase` members `vectorSearch`, `deleteOlderThan` and `exportVectors`, implemented
+  by `PostgresRagDatabase`.
+- `RagResult.chunkIndex`, `RagResult.legScores` and `RagResult.legRanks` (per-leg raw scores and
+  1-based ranks for the `vector`, `keyword` and `fts` legs), returned by RRF and linear fusion.
+- New errors: `CapabilityUnsupportedError`, `ReferenceNotFoundError`, `InvalidCursorError`.
+- Migration 023: index on `(tenant_id, source_type, created_at, id)` for the export path.
+
+### Behavior notes
+
+- `legScores`, `legRanks` and `chunkIndex` are set on every hybrid result, so exact-equality
+  assertions on `RagResult` objects need updating. `legScores` are the raw per-leg scores, not
+  normalized; scales differ between legs. They are not set by `searchByVector` or `similarTo`.
+- After reranking, the pipeline restores `legScores` and `legRanks` onto reranked results by
+  `(sourceType, sourceId, chunkIndex)`. A result without a `chunkIndex`, or one the reranker
+  re-keys, does not get them back.
+- `index()` with `embeddings` does not call the embedder. The vectors must match the chunk count,
+  be finite and share one length.
+- `searchByVector` and `similarTo` default `vectorMinScore` to `0`, unlike hybrid `search`
+  (`0.8`).
+- `similarTo` with `reference: "all"` (the default) runs one lookup per chunk of the reference
+  source; `"mean"` and `"first"` are cheaper for long sources.
+- Migration 023 is a plain `CREATE INDEX`, which blocks writes to `rag_documents` while it builds.
+  On large tables, build `idx_rag_source_created` with `CREATE INDEX CONCURRENTLY` first, as
+  described in the header of `sql/023_created_at_index.sql`, and check the index is valid.
+- A `RagExporter` cursor is tied to its window (`sourceTypes`, `createdAfter`, `createdBefore`).
+  Using it with a different window throws `InvalidCursorError`. Default page size 1000, maximum
+  10000; out-of-range values throw.
+- `deleteOlderThan` default `batchSize` is 5000, maximum 50000; out-of-range values throw.
+
 ## 0.6.0
 
 The first release published to npm since 0.2.5.

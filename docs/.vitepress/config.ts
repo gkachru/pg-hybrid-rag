@@ -27,6 +27,8 @@ const howTo = [
     items: [
       { text: "Chunk and index documents", link: "/how-to/index-documents" },
       { text: "Manage stop words and synonyms", link: "/how-to/stop-words-and-synonyms" },
+      { text: "Delete old data with retention", link: "/how-to/retention" },
+      { text: "Export stored vectors", link: "/how-to/export-vectors" },
     ],
   },
   {
@@ -58,6 +60,7 @@ const reference = [
     items: [
       { text: "RagPipeline", link: "/reference/rag-pipeline" },
       { text: "RagIndexer", link: "/reference/rag-indexer" },
+      { text: "RagExporter", link: "/reference/rag-exporter" },
       { text: "Chunker", link: "/reference/chunker" },
       { text: "PostgresRagDatabase", link: "/reference/postgres-rag-database" },
       { text: "FTS strategies", link: "/reference/fts-strategies" },
@@ -105,7 +108,7 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
   // Internal design specs and plans live under docs/superpowers and are not part of the site.
-  srcExclude: ["superpowers/**", "**/README.md"],
+  srcExclude: ["superpowers/**", "plans/**", "**/README.md"],
   head: [
     ["meta", { name: "theme-color", content: "#336791" }],
     ["link", { rel: "icon", type: "image/svg+xml", href: "/pg-hybrid-rag/logo.svg" }],

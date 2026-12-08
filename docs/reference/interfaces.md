@@ -76,6 +76,9 @@ See [Connect your database driver](/how-to/connect-database-driver) for implemen
 ```ts
 interface RagDatabase {
   readonly supportsAttributeFilters?: boolean;
+  vectorSearch?(p: VectorSearchParams): Promise<RankedCandidate[]>;
+  deleteOlderThan?(p: DeleteOlderThanParams): Promise<number>;
+  exportVectors?(p: ExportVectorsParams): Promise<ExportRow[]>;
   hybridSearch(params: HybridSearchParams): Promise<{
     vectorRows: RankedCandidate[];
     keywordRows: RankedCandidate[];
@@ -110,6 +113,9 @@ The storage and search back end used by `RagPipeline` and `RagIndexer`.
 | Member | Contract |
 |--------|----------|
 | `supportsAttributeFilters` | `true` only if `hybridSearch` applies `params.attributeFilter` inside every leg. When absent or `false`, `RagPipeline` throws `AttributeFiltersUnsupportedError` for any filtered search instead of ignoring the filter. |
+| `vectorSearch` | Optional. Vector-only search for `VectorSearchParams`, best first, with `score` set to cosine similarity. Required by `RagPipeline.searchByVector`, `similarTo` and `findNearDuplicates`, which throw `CapabilityUnsupportedError` when it is missing. |
+| `deleteOlderThan` | Optional. Deletes rows of the given `sourceTypes` created before `olderThan`, at most `batchSize` per call, and returns the number deleted. Required by `RagIndexer.deleteOlderThan`. |
+| `exportVectors` | Optional. Returns up to `limit` rows with their embeddings in `(created_at, id)` order after the `after` keyset position. Required by `RagExporter`. |
 | `hybridSearch` | Runs the vector, keyword and full-text legs for [`HybridSearchParams`](/reference/types#hybridsearchparams) and returns each leg's candidates ranked best first. The pipeline fuses them by rank (RRF) or by `score` (linear fusion). Should return `[]` without querying for each leg in `params.skipLegs`; the pipeline also discards rows for those legs, so an implementation that ignores `skipLegs` still produces correct results. |
 | `insertChunks` | Inserts rows without deleting existing ones. |
 | `deleteBySource` | Deletes all rows for `(tenantId, sourceType, sourceId)`. `RagIndexer.deleteSource` uses this method, and so does `RagIndexer.index` when `chunks` is empty. |

@@ -1,6 +1,6 @@
 # RagIndexer
 
-`RagIndexer` writes chunks for one tenant: it embeds them, computes the normalized text used by the lexical legs, attaches typed attributes, and replaces the source's existing chunks in one transaction. This page covers the constructor, `index()` and `deleteSource()`.
+`RagIndexer` writes chunks for one tenant: it embeds them, computes the normalized text used by the lexical legs, attaches typed attributes, and replaces the source's existing chunks in one transaction. This page covers the constructor, `index()`, `deleteSource()` and `deleteOlderThan()`.
 
 ```ts
 import { Chunker, PostgresRagDatabase, RagIndexer } from "pg-hybrid-rag";
@@ -49,7 +49,7 @@ index(
   sourceId: string,
   chunks: Chunk[],
   language?: string, // default "en"
-  options?: { attributes?: AttributeInput[] },
+  options?: { attributes?: AttributeInput[]; embeddings?: number[][] },
 ): Promise<number>
 ```
 
@@ -62,14 +62,16 @@ Replaces every stored chunk of `(sourceType, sourceId)` for the indexer's tenant
 | `chunks` | `Chunk[]` | Chunks to store, usually from [`Chunker`](/reference/chunker). |
 | `language` | `string` | Fallback language for chunks whose `metadata.language` is not set. Default `"en"`. |
 | `options.attributes` | `AttributeInput[]` | Typed attributes for the whole article. The same attributes are stored on every chunk row. Default `[]`. |
+| `options.embeddings` | `number[][]` | Precomputed vectors, one per chunk in chunk order. When set, the embedder is not called. Default: embed `chunks` with the configured `embedder`. |
 
 Returns the number of chunks written (`chunks.length`).
 
 Steps, in order:
 
+0. If `options.embeddings` is set, validate it before any database or embedder call: exactly one vector per chunk, every vector non-empty, all of the same length, all values finite numbers. An empty `chunks` array accepts only an empty `embeddings` array.
 1. If `chunks` is empty, the source now has no content: call `db.deleteBySource()` to delete its existing chunks, log `info` (`Documents indexed`, with `chunks: 0`) and return `0`. Nothing is embedded, and `options.attributes` is not validated.
 2. Validate and normalize `options.attributes` against `attributeLimits`, before any embedding.
-3. Embed all chunk contents with one `embedder.embedDocuments()` call (the embedder does its own batching).
+3. Embed all chunk contents with one `embedder.embedDocuments()` call (the embedder does its own batching). Skipped when `options.embeddings` is set; those vectors are used as given.
 4. Check that the embedder returned exactly one vector per chunk.
 5. Build one row per chunk:
    - `content`: the chunk content as given, used for display and the vector leg.
@@ -86,6 +88,7 @@ Steps, in order:
 | Condition | Error |
 |---|---|
 | An attribute is invalid or over a limit | `AttributeValidationError`, before any embedding (see [Errors](/reference/errors#attributevalidationerror)) |
+| `options.embeddings` has the wrong count, an empty or ragged vector, or a non-finite value | `Error` (for example `embeddings has 1 entries for 2 chunks`), before any database or embedder call |
 | The embedder rejects | The embedder's error. Nothing is written. |
 | The embedder returns a different number of vectors than chunks | `Error`: `Embedder returned <n> embeddings for <m> chunks`. Nothing is written. |
 | `db.replaceSource()` rejects | The database error. With `PostgresRagDatabase` the transaction is rolled back, so the old chunks remain. |
@@ -103,8 +106,44 @@ Deletes every chunk of `(sourceType, sourceId)` for the indexer's tenant by call
 await indexer.deleteSource("article", "3f2b8c1e-5d4a-4b7e-9c2f-1a6d8e0b4c71");
 ```
 
+With `PostgresRagDatabase`, a vector whose length differs from `embeddingDimensions` (when set) is rejected before any SQL runs. Without that option, a wrong length fails in pgvector.
+
+```ts
+// Reuse vectors computed elsewhere instead of calling the embedder.
+await indexer.index("faq", "9a1c7e52-3b84-4d6f-8e21-5f0b7c3d9a64", chunks, "en", {
+  embeddings: chunks.map(() => new Array<number>(1024).fill(0.01)),
+});
+```
+
+### deleteOlderThan()
+
+<!-- no-check -->
+```ts
+deleteOlderThan(
+  sourceTypes: string[],
+  olderThan: Date,
+  options?: { batchSize?: number }, // default 5000
+): Promise<number>
+```
+
+Deletes the indexer's tenant's chunks whose `source_type` is in `sourceTypes` and whose `created_at` is before `olderThan`, in batches, and returns the total number of rows deleted. See [Delete old documents](/how-to/retention).
+
+| Parameter | Description |
+|---|---|
+| `sourceTypes` | Non-empty array. A value containing a comma is rejected. |
+| `olderThan` | A valid `Date`. Rows with `created_at < olderThan` are deleted. |
+| `options.batchSize` | Rows per batch. An integer from 1 to 50000; default 5000. Out-of-range values throw; they are not clamped. |
+
+| Condition | Error |
+|---|---|
+| `db.deleteOlderThan` is not implemented | `CapabilityUnsupportedError("deleteOlderThan")` |
+| `sourceTypes` is empty, `olderThan` is not a valid `Date`, or `batchSize` is out of range | `Error`, before any database call |
+
+Logs one `info` call (`Old documents deleted`) with the total.
+
 ## Related
 
+- [Delete old documents](/how-to/retention)
 - [Chunker](/reference/chunker)
 - [PostgresRagDatabase](/reference/postgres-rag-database)
 - [Index documents](/how-to/index-documents)

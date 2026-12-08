@@ -35,6 +35,7 @@ new PostgresRagDatabase(txProvider: TransactionProvider, options?: PostgresRagDa
 | `ivfflatIterativeScan` | `"off" \| "relaxed_order"` | `"off"` | pgvector iterative index scan (`ivfflat.iterative_scan`). With `"relaxed_order"`, a filtered vector search keeps probing lists until it has enough rows. Ignored by `vchordrq`. |
 | `ivfflatMaxProbes` | `number` | `4 * ivfflatProbes` | Upper bound on lists probed during an iterative scan (`ivfflat.max_probes`). Only sent when `ivfflatIterativeScan` is not `"off"`. |
 | `manageTransaction` | `boolean` | `true` | When `true`, the vector leg, the keyword leg and `replaceSource()` wrap their statements in `BEGIN`/`COMMIT` and issue `ROLLBACK` on error. Set `false` when `withConnection` already runs the callback inside a transaction (for example one that sets `app.current_tenant_id` for RLS); the statements then run in that transaction and rollback is the caller's job. |
+| `embeddingDimensions` | `number` | unchecked | Expected embedding length. When set, a vector of another length is rejected with `Embedding dimension mismatch: expected <n>, got <m>` before any SQL runs, on search, `vectorSearch()` and insert. Must equal the `embeddingDimensions` the schema was migrated with. Must be a positive integer. |
 | `segmenter` | `Segmenter` | none | Used for routing only. A CJK language for which `segmenter.segmentsLanguage(language)` is `true` uses the pg_trgm keyword leg instead of pg_bigm. Pass the same instance as on `RagPipeline` and `RagIndexer`. |
 
 ### Constructor errors
@@ -44,6 +45,8 @@ new PostgresRagDatabase(txProvider: TransactionProvider, options?: PostgresRagDa
 | `ivfflatProbes` is not a positive integer (`0`, a negative number, a fraction or `NaN`) | `Error`: `ivfflatProbes must be a positive integer (got <value>)` |
 | `ivfflatIterativeScan` is not `"off"` or `"relaxed_order"` (for example `"strict_order"`, which pgvector supports only for HNSW) | `Error`: `ivfflatIterativeScan must be "off" or "relaxed_order" (got <value>)` |
 | `ivfflatMaxProbes` is set and is not a positive integer | `Error`: `ivfflatMaxProbes must be a positive integer (got <value>)` |
+
+| `embeddingDimensions` is set and is not a positive integer | `Error`: `embeddingDimensions must be a positive integer (got <value>)` |
 
 `ivfflatMaxProbes` is validated even when the iterative scan is off.
 
@@ -155,13 +158,42 @@ deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<
 
 Runs `DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`. No transaction is opened. Served by the `(tenant_id, source_type, source_id)` index from migration 016.
 
+### vectorSearch()
+
+<!-- no-check -->
+```ts
+vectorSearch(p: VectorSearchParams): Promise<RankedCandidate[]>
+```
+
+Vector-only search, used by `RagPipeline.searchByVector()`, `similarTo()` and `findNearDuplicates()` (see [RagPipeline](/reference/rag-pipeline)). Exactly one of `p.embeddingStr` (a `[a,b,...]` literal) or `p.reference` must be set, otherwise it throws `Error`. Statements are tenant-scoped, take the same optional filters as `hybridSearch()`, run with the vector planner settings below, and return at most `p.limit` rows with `score = 1 - cosine distance` at or above `p.minScore`. Each row carries `chunkIndex`.
+
+A reference search (`p.reference` with `mode` `"all"`, `"mean"` or `"first"`, or an explicit `chunkIndex`) uses the stored vectors of that source. `p.excludeSelf` (`"source"` or `"chunk"`) removes the reference's own rows. If the reference matches no rows for the tenant it throws `ReferenceNotFoundError`. A dimension mismatch against `embeddingDimensions` throws before any SQL.
+
+### deleteOlderThan()
+
+<!-- no-check -->
+```ts
+deleteOlderThan(p: DeleteOlderThanParams): Promise<number>
+```
+
+Deletes rows of `p.tenantId` with `source_type` in `p.sourceTypes` and `created_at < p.olderThan`, oldest first, in batches of `p.batchSize`. Each batch is its own connection and transaction (`BEGIN`/`COMMIT`, or the caller's transaction with `manageTransaction: false`), so locks and WAL stay bounded. It stops at the first batch smaller than `batchSize` and returns the total deleted. A source type containing a comma throws `Error`. Served by the index from migration 023. See [Delete old documents](/how-to/retention).
+
+### exportVectors()
+
+<!-- no-check -->
+```ts
+exportVectors(p: ExportVectorsParams): Promise<ExportRow[]>
+```
+
+Returns one keyset page of stored vectors for `p.tenantId`, ordered by `(created_at, id)`, at most `p.limit` rows. It selects `id`, `source_type`, `source_id`, `chunk_index`, the embedding, `metadata`, `created_at` and `created_at::text`; the text form keeps microsecond precision for the cursor. `p.createdBefore` is required and exclusive; `p.createdAfter` is inclusive; `p.after` continues after a `(createdAt, id)` pair. Use [`RagExporter`](/reference/rag-exporter) rather than calling this directly. Served by the index from migration 023.
+
 ## Planner settings
 
 The vector and keyword legs set planner settings with `SELECT set_config(name, $value, true)` in one statement before the search query. The third argument (`is_local`) makes each setting last only until the end of the current transaction. Setting names are constants; values are bound parameters.
 
 | Leg | Setting | Value |
 |---|---|---|
-| Vector | `ivfflat.probes` | `ivfflatProbes` (default `10`) |
+| Vector (also `vectorSearch()`) | `ivfflat.probes` | `ivfflatProbes` (default `10`) |
 | Vector, iterative scan on | `ivfflat.iterative_scan` | `relaxed_order` |
 | Vector, iterative scan on | `ivfflat.max_probes` | `ivfflatMaxProbes`, else `4 * ivfflatProbes` |
 | Keyword, pg_trgm | `pg_trgm.word_similarity_threshold` | `keywordMinScore` |

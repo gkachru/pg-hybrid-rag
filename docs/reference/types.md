@@ -20,6 +20,13 @@ One search result, as returned by `RagPipeline.search` and passed to a `Reranker
 | `score` | `number` | Fusion score (RRF or linear), or the reranker's score when reranking ran. Comparable only within one result list. |
 | `metadata` | `Record<string, string>` | The chunk's metadata, parsed from the stored JSON. `{}` when the stored value is missing or not a JSON object. |
 | `attributes` | `AttributeOutput[]` | Typed attributes of the source. `[]` when there are none. |
+| `chunkIndex` | `string` (optional) | Chunk position within its source, as text. Absent on results from a custom `RagDatabase` that does not return it. |
+| `legScores` | `Partial<Record<LegName, number>>` (optional) | Raw per-leg scores (cosine similarity, `word_similarity` or bigram coverage, `ts_rank_cd` or BM25) for the legs that returned this chunk. Not normalized; scales differ between legs. Set on hybrid results; not set by `searchByVector` or `similarTo`. |
+| `legRanks` | `Partial<Record<LegName, number>>` (optional) | 1-based rank within each leg that returned this chunk. Same availability as `legScores`. |
+
+### LegName
+
+`"vector" | "keyword" | "fts"`. Keys of `legScores` and `legRanks`.
 
 ### RagSearchOptions
 
@@ -80,6 +87,7 @@ One row from a search leg, before fusion. Each leg returns these best first.
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | `string` | Chunk ID (`rag_documents.id`). Fusion deduplicates candidates by this value. |
+| `chunkIndex` | `string` (optional) | Chunk position within its source. |
 | `content` | `string` | Chunk text. |
 | `sourceType` | `string` | Source type. |
 | `sourceId` | `string \| null` | Source ID. |
@@ -90,6 +98,61 @@ One row from a search leg, before fusion. Each leg returns these best first.
 ### SynonymLookup
 
 `Map<string, Map<string, string[]>>`: language code, then term, then its expansion terms. Query expansion merges all languages into one map and keeps at most 5 expansions per term. Produced by a `SynonymProvider`.
+
+## Vector queries
+
+### VectorSearchOptions
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `topK` | `number` | Default `5`. |
+| `vectorMinScore` | `number` | Minimum cosine similarity. Default `0`. |
+| `sourceTypes`, `sourceIds`, `languages` | `string[]` | Scope filters. |
+| `filter` | `FilterExpression` | Attribute filter. |
+
+### SourceReference
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `sourceType`, `sourceId` | `string` | The reference source. |
+| `chunkIndex` | `string` (optional) | Use this chunk only. |
+| `reference` | `ReferenceMode` (optional) | Default `"all"`. |
+
+### ReferenceMode
+
+`"all" | "mean" | "first"`. See [`similarTo()`](/reference/rag-pipeline#similarto).
+
+### SimilarToOptions
+
+Extends `VectorSearchOptions` with `excludeSelf?: boolean | "source" | "chunk"` (default `"source"`; `true` means `"source"`).
+
+### VectorReference
+
+`{ vector: number[] } | SourceReference`.
+
+### NearDuplicateOptions
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `threshold` | `number` | Required, `0` to `1`. |
+| `limit` | `number` (optional) | Default `10`. |
+| `sourceTypes` | `string[]` (optional) | Restrict candidates. |
+| `filter` | `FilterExpression` (optional) | Attribute filter. |
+
+### NearDuplicate
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `sourceType` | `string` | Source type. |
+| `sourceId` | `string \| null` | Source ID. |
+| `score` | `number` | Cosine similarity of the best chunk. |
+| `chunkIndex` | `string` (optional) | That chunk's position. |
+| `content` | `string` | That chunk's text. |
+| `metadata` | `Record<string, string>` | That chunk's metadata. |
+
+### VectorSearchParams, DeleteOlderThanParams, ExportVectorsParams, ExportRow
+
+Adapter-level parameter types for the optional `RagDatabase` members; see [`RagDatabase`](/reference/interfaces#ragdatabase). `VectorSearchParams` takes exactly one of `embeddingStr` (a `"[a,b,...]"` literal) or `reference`.
 
 ## Indexing
 

@@ -105,7 +105,16 @@ Three-way hybrid search fused via RRF:
 | `sql/020_stop_words_unique.sql` | Dedupes `rag_stop_words`, unique index on `(tenant_id, language, word)` |
 | `sql/021_force_rls.sql` | `FORCE ROW LEVEL SECURITY` on the tenant tables (only with `rls`); header documents how a future backfill lifts it |
 | `sql/022_rls_empty_tenant.sql` | Recreates the tenant policies with `NULLIF(current_setting(...), '')` so an emptied GUC matches no rows instead of failing `::uuid` (only with `rls`) |
-| `sql/001-022_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
+| `sql/023_created_at_index.sql` | `(tenant_id, source_type, created_at, id)` btree for the export keyset path; plain `CREATE INDEX` (header documents building it CONCURRENTLY first on large tables) |
+| `src/vectorQueries.ts` | `searchByVector` / `similarTo` over `RagDatabase.vectorSearch` (cosine score, `vectorMinScore` default 0, reference modes all/mean/first) |
+| `src/nearDuplicates.ts` | `findNearDuplicates`: one best chunk per source at or above a threshold |
+| `src/rerankPutBack.ts` | `restoreLegStats`: copies `legScores`/`legRanks` back onto reranked results by `(sourceType, sourceId, chunkIndex)` |
+| `src/legStats.ts` | Per-leg score/rank collection used by RRF and linear fusion (`RagResult.legScores`/`legRanks`) |
+| `src/RagExporter.ts`, `src/exportCursor.ts` | Keyset-paginated embedding export; cursor tied to its window (`InvalidCursorError` otherwise) |
+| `src/adapters/pgContext.ts` | `PgContext`: shared transaction/GUC helpers for the `pg*` modules |
+| `src/adapters/vectorSql.ts`, `vectorOnlySql.ts`, `vectorRefSql.ts` | Pure SQL builders: hybrid vector leg, vector-only search, reference-based search |
+| `src/adapters/pgVectorSearch.ts`, `pgExport.ts`, `pgRetention.ts` | `PostgresRagDatabase` delegations for `vectorSearch`, `exportVectors`, `deleteOlderThan` (SQL in `exportSql.ts`, `retentionSql.ts`) |
+| `sql/001-023_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
 
 ## Design patterns
 
