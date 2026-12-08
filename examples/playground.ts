@@ -98,6 +98,20 @@ const vectorMinScoreOpt =
 const FILTER_MODEL_BASE_URL = process.env.FILTER_MODEL_BASE_URL;
 const FILTER_MODEL_API_KEY = process.env.FILTER_MODEL_API_KEY;
 const FILTER_MODEL = process.env.FILTER_MODEL;
+// Total time for filter generation (catalog + model call). Unset = library default 3000 ms;
+// local models usually need more. 0 disables the deadline.
+const FILTER_TIMEOUT_MS = process.env.FILTER_TIMEOUT_MS
+  ? Number(process.env.FILTER_TIMEOUT_MS)
+  : undefined;
+if (
+  FILTER_TIMEOUT_MS !== undefined &&
+  (!Number.isInteger(FILTER_TIMEOUT_MS) || FILTER_TIMEOUT_MS < 0)
+) {
+  console.error(
+    `FILTER_TIMEOUT_MS must be a non-negative integer, got "${process.env.FILTER_TIMEOUT_MS}"`,
+  );
+  process.exit(1);
+}
 
 const PLAYGROUND_DB = "maxai_rag_playground";
 const TENANT_ID = "00000000-0000-0000-0000-000000000099";
@@ -1013,6 +1027,8 @@ async function attributeDemo({ txProvider, db, chunker, indexer, pipeline }: Dem
     baseUrl: FILTER_MODEL_BASE_URL,
     model: FILTER_MODEL,
     ...(FILTER_MODEL_API_KEY ? { apiKey: FILTER_MODEL_API_KEY } : {}),
+    // A local model can need longer than the 10s per-request default.
+    ...(FILTER_TIMEOUT_MS === undefined ? {} : { timeoutMs: FILTER_TIMEOUT_MS }),
   });
   const autoPipeline = new RagPipeline({
     tenantId: TENANT_ID,
@@ -1023,6 +1039,7 @@ async function attributeDemo({ txProvider, db, chunker, indexer, pipeline }: Dem
     logger,
     metadataCatalog: catalog,
     filterModel,
+    ...(FILTER_TIMEOUT_MS === undefined ? {} : { filterTimeoutMs: FILTER_TIMEOUT_MS }),
   });
   const q = "audio products under 50000 rupees";
   const { results, diagnostics } = await autoPipeline.searchWithDiagnostics(q, {
