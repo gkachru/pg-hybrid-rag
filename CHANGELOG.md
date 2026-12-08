@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (unreleased draft)
+## 0.7.0
 
 ### Added
 
