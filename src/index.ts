@@ -24,7 +24,6 @@ export {
 } from "./adapters/OpenAiCompatibleFilterModel.js";
 export type { PostgresRagDatabaseOptions } from "./adapters/PostgresRagDatabase.js";
 export { PostgresRagDatabase } from "./adapters/PostgresRagDatabase.js";
-export type { PgContext } from "./adapters/pgContext.js";
 export type { BuiltFilters, SearchFilters } from "./adapters/sqlHelpers.js";
 export { buildFilters, toRankedCandidate } from "./adapters/sqlHelpers.js";
 export { Chunker, type ChunkerConfig } from "./Chunker.js";
@@ -135,7 +134,6 @@ export type {
   StoredAttributeEntry,
   SynonymLookup,
   SynonymRow,
-  VectorQueryDeps,
   VectorReference,
   VectorSearchOptions,
   VectorSearchParams,
