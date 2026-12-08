@@ -24,11 +24,17 @@ export {
 } from "./adapters/OpenAiCompatibleFilterModel.js";
 export type { PostgresRagDatabaseOptions } from "./adapters/PostgresRagDatabase.js";
 export { PostgresRagDatabase } from "./adapters/PostgresRagDatabase.js";
+export type { PgContext } from "./adapters/pgContext.js";
 export type { BuiltFilters, SearchFilters } from "./adapters/sqlHelpers.js";
 export { buildFilters, toRankedCandidate } from "./adapters/sqlHelpers.js";
 export { Chunker, type ChunkerConfig } from "./Chunker.js";
 // Core
-export { AttributeFiltersUnsupportedError } from "./errors.js";
+export {
+  AttributeFiltersUnsupportedError,
+  CapabilityUnsupportedError,
+  InvalidCursorError,
+  ReferenceNotFoundError,
+} from "./errors.js";
 // Interfaces
 export type {
   ChunkingProvider,
@@ -97,6 +103,11 @@ export type {
   AttributeType,
   CatalogKey,
   Chunk,
+  DeleteOlderThanParams,
+  ExportPage,
+  ExportRow,
+  ExportVectorsOptions,
+  ExportVectorsParams,
   FilterCondition,
   FilterExpression,
   FilterLimits,
@@ -105,15 +116,25 @@ export type {
   FusionMethod,
   FusionNormalizer,
   HybridSearchParams,
+  LegName,
   MetadataCatalog,
+  NearDuplicate,
+  NearDuplicateOptions,
   RagResult,
   RagSearchOptions,
   RankedCandidate,
+  ReferenceMode,
   RegisteredKeyInput,
   SearchDiagnostics,
   SearchLeg,
+  SimilarToOptions,
+  SourceReference,
   StopWordRow,
   StoredAttributeEntry,
   SynonymLookup,
   SynonymRow,
+  VectorQueryDeps,
+  VectorReference,
+  VectorSearchOptions,
+  VectorSearchParams,
 } from "./types.js";

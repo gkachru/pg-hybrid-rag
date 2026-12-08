@@ -1,3 +1,4 @@
+import type { RagDatabase, RagLogger } from "./interfaces.js";
 import type { ValidatedFilter } from "./metadata/filterSchema.js";
 
 /** Fusion method for combining the search legs. */
@@ -5,6 +6,9 @@ export type FusionMethod = "rrf" | "linear";
 
 /** Per-leg score normalization for linear fusion. */
 export type FusionNormalizer = "minmax" | "l2";
+
+/** Names of the three hybrid search legs. */
+export type LegName = "vector" | "keyword" | "fts";
 
 /** Result from a RAG search query. */
 export interface RagResult {
@@ -15,6 +19,12 @@ export interface RagResult {
   metadata: Record<string, string>;
   /** Typed attributes stored with the article; `[]` when there are none. */
   attributes: AttributeOutput[];
+  /** Chunk position within its source, as text. */
+  chunkIndex?: string;
+  /** Per-leg raw scores for the legs that matched this row. */
+  legScores?: Partial<Record<LegName, number>>;
+  /** Per-leg 1-based ranks for the legs that matched this row. */
+  legRanks?: Partial<Record<LegName, number>>;
 }
 
 /** Options for RAG search. */
@@ -126,6 +136,8 @@ export type SynonymLookup = Map<string, Map<string, string[]>>;
 
 /** Internal candidate type used during RRF fusion. */
 export interface RankedCandidate {
+  /** Chunk position within its source, as text. */
+  chunkIndex?: string;
   /** Stable chunk id (rag_documents.id). Used as the RRF dedup key. */
   id: string;
   content: string;
@@ -319,4 +331,107 @@ export interface SearchDiagnostics {
   generatedFilterStatus: "not_requested" | "none" | "applied" | "invalid" | "error";
   generatedFilterErrors?: string[];
   retriedWithoutGeneratedFilter: boolean;
+}
+
+/** How a source reference is turned into query vector(s). */
+export type ReferenceMode = "all" | "mean" | "first";
+
+/** Parameters for a vector-only search (exactly one of `embeddingStr` / `reference`). */
+export interface VectorSearchParams {
+  tenantId: string;
+  embeddingStr?: string;
+  reference?: { sourceType: string; sourceId: string; chunkIndex?: string; mode: ReferenceMode };
+  /** Reference searches only. */
+  excludeSelf?: "source" | "chunk";
+  limit: number;
+  minScore: number;
+  sourceTypes?: string[];
+  sourceIds?: string[];
+  languages?: string[];
+  attributeFilter?: ValidatedFilter;
+}
+
+export interface VectorSearchOptions {
+  topK?: number;
+  vectorMinScore?: number;
+  sourceTypes?: string[];
+  sourceIds?: string[];
+  languages?: string[];
+  filter?: FilterExpression;
+}
+
+export interface SourceReference {
+  sourceType: string;
+  sourceId: string;
+  chunkIndex?: string;
+  reference?: ReferenceMode;
+}
+
+export interface SimilarToOptions extends VectorSearchOptions {
+  excludeSelf?: boolean | "source" | "chunk";
+}
+
+export type VectorReference = { vector: number[] } | SourceReference;
+
+export interface NearDuplicateOptions {
+  threshold: number;
+  limit?: number;
+  sourceTypes?: string[];
+  filter?: FilterExpression;
+}
+
+export interface NearDuplicate {
+  sourceType: string;
+  sourceId: string | null;
+  score: number;
+  chunkIndex?: string;
+  content: string;
+  metadata: Record<string, string>;
+}
+
+export interface DeleteOlderThanParams {
+  tenantId: string;
+  sourceTypes: string[];
+  olderThan: Date;
+  batchSize: number;
+}
+
+export interface ExportVectorsParams {
+  tenantId: string;
+  sourceTypes?: string[];
+  createdAfter?: Date;
+  createdBefore: Date;
+  after?: { createdAt: string; id: string };
+  limit: number;
+}
+
+export interface ExportRow {
+  id: string;
+  sourceType: string;
+  sourceId: string | null;
+  chunkIndex: string;
+  embedding: number[];
+  metadata: Record<string, string>;
+  createdAt: Date;
+  createdAtText: string;
+}
+
+export interface ExportPage {
+  rows: Array<Omit<ExportRow, "createdAtText">>;
+  nextCursor: string | null;
+}
+
+export interface ExportVectorsOptions {
+  sourceTypes?: string[];
+  createdAfter?: Date;
+  createdBefore: Date;
+  pageSize?: number;
+  cursor?: string;
+}
+
+export interface VectorQueryDeps {
+  tenantId: string;
+  db: RagDatabase;
+  logger: RagLogger;
+  filterLimits?: Partial<FilterLimits>;
 }

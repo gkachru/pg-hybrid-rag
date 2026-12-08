@@ -1,11 +1,15 @@
 import type { ValidatedFilter } from "./metadata/filterSchema.js";
 import type {
   Chunk,
+  DeleteOlderThanParams,
+  ExportRow,
+  ExportVectorsParams,
   HybridSearchParams,
   MetadataCatalog,
   RagResult,
   RankedCandidate,
   SynonymLookup,
+  VectorSearchParams,
 } from "./types.js";
 
 /** Chunking provider — consumers can swap in chonkie or any other chunking library. */
@@ -92,6 +96,13 @@ export interface RagDatabase {
    * pipeline rejects filtered searches rather than silently ignoring the filter.
    */
   readonly supportsAttributeFilters?: boolean;
+
+  /** Vector-only search (optional capability). */
+  vectorSearch?(p: VectorSearchParams): Promise<RankedCandidate[]>;
+  /** Delete rows older than a cutoff; returns total rows deleted (optional capability). */
+  deleteOlderThan?(p: DeleteOlderThanParams): Promise<number>;
+  /** Keyset-paginated export of stored embeddings (optional capability). */
+  exportVectors?(p: ExportVectorsParams): Promise<ExportRow[]>;
 
   /** Execute the 3-way hybrid search (vector + keyword + FTS). */
   hybridSearch(params: HybridSearchParams): Promise<{
