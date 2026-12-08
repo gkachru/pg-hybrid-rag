@@ -12,7 +12,11 @@ import type {
   VectorSearchParams,
 } from "./types.js";
 
-/** Chunking provider — consumers can swap in chonkie or any other chunking library. */
+/**
+ * Chunking contract implemented by `Chunker`: a synchronous `chunk()` plus an optional async
+ * `chunkSegmented()`. Other chunkers don't need it: `RagIndexer.index()` takes a `Chunk[]` from
+ * any source, including an async chunker.
+ */
 export interface ChunkingProvider {
   chunk(text: string, metadata?: Record<string, string>): Chunk[];
   /** Optional async variant using an injected Segmenter for word-aware boundaries on

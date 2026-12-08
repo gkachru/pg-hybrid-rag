@@ -8,6 +8,10 @@ const tutorials = [
   { text: "Overview", link: "/tutorials/" },
   { text: "Build your first hybrid search", link: "/tutorials/getting-started" },
   { text: "Filter results with metadata", link: "/tutorials/metadata-filters" },
+  { text: "Measure and tune search quality", link: "/tutorials/measure-search-quality" },
+  { text: "Find related articles and duplicates", link: "/tutorials/related-and-duplicates" },
+  { text: "Answer questions with an LLM", link: "/tutorials/answer-questions-with-an-llm" },
+  { text: "Plug in another chunking library", link: "/tutorials/plug-in-a-chunking-library" },
 ];
 
 const howTo = [

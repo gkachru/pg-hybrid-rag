@@ -276,7 +276,8 @@ The catalog combines two sources:
 
 ## Clean up
 
-Stop the services and delete their data:
+The next tutorial continues with this project, so keep it running if you plan to do it. When
+you're finished, stop the services and delete their data:
 
 ```bash
 docker compose down -v

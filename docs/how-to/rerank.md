@@ -56,7 +56,7 @@ export function createReranker(baseUrl: string, model: string, apiKey?: string):
 For TEI, the request body is `{ query, texts }` and the response is an array of `{ index, score }`. This shape comes from TEI's API, not from this library; confirm it against the TEI version you run:
 
 ```ts
-import type { RerankerProvider } from "pg-hybrid-rag";
+import type { RagResult, RerankerProvider } from "pg-hybrid-rag";
 
 const teiReranker: RerankerProvider = {
   async rerank(query, results, topN) {
@@ -68,11 +68,12 @@ const teiReranker: RerankerProvider = {
     });
     if (!res.ok) throw new Error(`Reranker returned ${res.status}`);
     const ranked = (await res.json()) as Array<{ index: number; score: number }>;
-    return ranked
-      .filter((r) => results[r.index] !== undefined)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, topN)
-      .map((r) => ({ ...results[r.index], score: r.score }));
+    const scored: RagResult[] = [];
+    for (const r of ranked) {
+      const original = results[r.index];
+      if (original) scored.push({ ...original, score: r.score });
+    }
+    return scored.sort((a, b) => b.score - a.score).slice(0, topN);
   },
 };
 ```

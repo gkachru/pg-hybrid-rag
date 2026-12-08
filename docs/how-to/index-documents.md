@@ -176,7 +176,7 @@ For background re-indexing, call `index()` from your job queue worker; the libra
 
 ## Use your own chunker
 
-Implement `ChunkingProvider` to use another splitting strategy or library. Return `Chunk` objects with `content`, a zero-based `index`, and `metadata` (include `language`):
+`RagIndexer.index()` takes `Chunk` objects from any source, so any function that returns them works, sync or async. Each chunk needs `content`, a zero-based `index`, and `metadata` (include `language`). Implementing the `ChunkingProvider` interface is optional; it gives a synchronous chunker the same shape as the built-in `Chunker`:
 
 ```ts
 import type { Chunk, ChunkingProvider } from "pg-hybrid-rag";
@@ -196,7 +196,7 @@ const sections = headingChunker.chunk(text, { language: "en" });
 await indexer.index("wiki", "0f6c1e7a-8d2b-4c55-b1e9-6a3f2d7c9b10", sections, "en");
 ```
 
-A custom chunker has to keep chunks below the embedding model's input limit itself.
+A custom chunker has to keep chunks below the embedding model's input limit itself. For a worked example with an async library chunker, see [Plug in another chunking library](/tutorials/plug-in-a-chunking-library).
 
 For Thai, Chinese, Japanese and Korean, `Chunker.chunkSegmented` finds word boundaries with a `Segmenter`. See [Search Chinese, Japanese, Korean and Thai](/how-to/cjk-and-segmentation).
 
