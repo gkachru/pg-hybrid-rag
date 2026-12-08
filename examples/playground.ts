@@ -66,6 +66,16 @@ if (!EMBEDDING_BASE_URL || !EMBEDDING_API_KEY || !EMBEDDING_MODEL) {
   process.exit(1);
 }
 
+// Dimension of the embedding model's vectors; sizes the rag_documents.embedding vector(N) column.
+// Must match the model (e.g. 384 for multilingual-e5-small, 1024 for bge-m3 / e5-large).
+const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS ?? "384");
+if (!Number.isInteger(EMBEDDING_DIMENSIONS) || EMBEDDING_DIMENSIONS <= 0) {
+  console.error(
+    `EMBEDDING_DIMENSIONS must be a positive integer, got "${process.env.EMBEDDING_DIMENSIONS}"`,
+  );
+  process.exit(1);
+}
+
 // Optional chat model for the autoFilter demo (step 8). Needs strict json_schema output.
 const FILTER_MODEL_BASE_URL = process.env.FILTER_MODEL_BASE_URL;
 const FILTER_MODEL_API_KEY = process.env.FILTER_MODEL_API_KEY;
@@ -544,8 +554,11 @@ async function main() {
       vectorchord: USE_VECTORCHORD,
       bm25: USE_BM25,
       cjk: USE_CJK,
+      embeddingDimensions: EMBEDDING_DIMENSIONS,
     });
-    console.log(`   Done. (vectorchord=${USE_VECTORCHORD}, bm25=${USE_BM25}, cjk=${USE_CJK})\n`);
+    console.log(
+      `   Done. (vectorchord=${USE_VECTORCHORD}, bm25=${USE_BM25}, cjk=${USE_CJK}, dims=${EMBEDDING_DIMENSIONS})\n`,
+    );
 
     // Step 3: Seed stop words & synonyms
     console.log("3. Seeding stop words & synonyms...");
@@ -559,6 +572,7 @@ async function main() {
       segmenter,
       ...(USE_BM25 ? { fts: new Bm25Fts() } : {}),
       ...(USE_CJK ? { cjk: true } : {}),
+      embeddingDimensions: EMBEDDING_DIMENSIONS,
     });
     const chunker = new Chunker({
       tokenLimit: 512,
