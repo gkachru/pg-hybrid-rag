@@ -317,3 +317,72 @@ describe("RagIndexer.deleteSource", () => {
     await expect(indexer.deleteSource("faq", "faq-42")).rejects.toThrow("connection lost");
   });
 });
+
+describe("RagIndexer precomputed embeddings", () => {
+  const chunks = [
+    { index: 0, content: "a", metadata: {} },
+    { index: 1, content: "b", metadata: {} },
+  ];
+  function setup() {
+    const embedDocuments = mock(async (t: string[]) => t.map(() => [9, 9]));
+    const replaceSource = mock(async (..._a: unknown[]) => {});
+    const deleteBySource = mock(async () => {});
+    const db = {
+      hybridSearch: async () => ({ vectorRows: [], keywordRows: [], ftsRows: [] }),
+      insertChunks: async () => {},
+      deleteBySource,
+      replaceSource,
+    } as unknown as RagDatabase;
+    const indexer = new RagIndexer({
+      tenantId: "t",
+      db,
+      embedder: { embedQuery: async () => [0], embedDocuments },
+    });
+    return { indexer, embedDocuments, replaceSource, deleteBySource };
+  }
+
+  it("test_embeddings_skip_embedder: uses supplied vectors, 0 embedder calls", async () => {
+    const { indexer, embedDocuments, replaceSource } = setup();
+    const n = await indexer.index("faq", "1", chunks, "en", {
+      embeddings: [
+        [1, 2],
+        [3, 4],
+      ],
+    });
+    expect(n).toBe(2);
+    expect(embedDocuments).toHaveBeenCalledTimes(0);
+    const rows = replaceSource.mock.calls[0]?.[3] as Array<{ embedding: number[] }>;
+    expect(rows.map((r) => r.embedding)).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+  });
+
+  const bad: Array<[string, number[][]]> = [
+    ["test_count_mismatch", [[1, 2]]],
+    ["test_ragged", [[1, 2], [3]]],
+    [
+      "test_nonfinite",
+      [
+        [1, 2],
+        [Number.NaN, 1],
+      ],
+    ],
+    ["test_empty_vector", [[], []]],
+  ];
+  for (const [name, embeddings] of bad) {
+    it(`${name}: throws before any db or embedder call`, async () => {
+      const { indexer, embedDocuments, replaceSource, deleteBySource } = setup();
+      await expect(indexer.index("faq", "1", chunks, "en", { embeddings })).rejects.toThrow();
+      expect(embedDocuments).toHaveBeenCalledTimes(0);
+      expect(replaceSource).toHaveBeenCalledTimes(0);
+      expect(deleteBySource).toHaveBeenCalledTimes(0);
+    });
+  }
+
+  it("rejects non-empty embeddings for empty chunks before deleting", async () => {
+    const { indexer, deleteBySource } = setup();
+    await expect(indexer.index("faq", "1", [], "en", { embeddings: [[1]] })).rejects.toThrow();
+    expect(deleteBySource).toHaveBeenCalledTimes(0);
+  });
+});

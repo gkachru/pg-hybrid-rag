@@ -26,6 +26,27 @@ export interface RagIndexerConfig {
   attributeLimits?: Partial<AttributeLimits>;
 }
 
+/** Precomputed embeddings: one per chunk, each a non-empty vector of finite numbers, same length. */
+function assertValidEmbeddings(embeddings: number[][], chunkCount: number): void {
+  if (!Array.isArray(embeddings) || embeddings.length !== chunkCount) {
+    throw new Error(
+      `embeddings has ${Array.isArray(embeddings) ? embeddings.length : "no"} entries for ${chunkCount} chunks`,
+    );
+  }
+  const dim = embeddings[0]?.length;
+  embeddings.forEach((v, i) => {
+    if (!Array.isArray(v) || v.length === 0) {
+      throw new Error(`embeddings[${i}] must be a non-empty array of numbers`);
+    }
+    if (v.length !== dim) {
+      throw new Error(`embeddings[${i}] has ${v.length} dimensions, expected ${dim}`);
+    }
+    if (!v.every((x) => typeof x === "number" && Number.isFinite(x))) {
+      throw new Error(`embeddings[${i}] must contain only finite numbers`);
+    }
+  });
+}
+
 export class RagIndexer {
   private tenantId: string;
   private db: RagDatabase;
@@ -57,8 +78,11 @@ export class RagIndexer {
     sourceId: string,
     chunks: Chunk[],
     language = "en",
-    options: { attributes?: AttributeInput[] } = {},
+    options: { attributes?: AttributeInput[]; embeddings?: number[][] } = {},
   ): Promise<number> {
+    // Caller-supplied vectors are validated before any db or embedder work.
+    if (options.embeddings) assertValidEmbeddings(options.embeddings, chunks.length);
+
     if (chunks.length === 0) {
       // Replacing with nothing: drop the old chunks so stale content stops matching searches.
       await this.db.deleteBySource(this.tenantId, sourceType, sourceId);
@@ -75,9 +99,9 @@ export class RagIndexer {
       normalizeAttributes(options.attributes ?? [], this.attributeLimits),
     );
 
-    // Embed all chunks
-    const texts = chunks.map((c) => c.content);
-    const embeddings = await this.embedder.embedDocuments(texts);
+    // Embed all chunks, unless the caller supplied precomputed vectors (embedder is not called).
+    const embeddings =
+      options.embeddings ?? (await this.embedder.embedDocuments(chunks.map((c) => c.content)));
 
     // Guard against an embedder that drops or duplicates inputs: a count mismatch
     // would otherwise yield undefined embeddings or silently misaligned vectors.

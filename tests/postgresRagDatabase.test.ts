@@ -912,6 +912,51 @@ describe("PostgresRagDatabase IVFFlat iterative scans", () => {
   });
 });
 
+describe("PostgresRagDatabase embeddingDimensions", () => {
+  it("test_dimension_invalid: rejects non-positive-integer values in the constructor", () => {
+    const { txProvider } = recordingTx();
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      expect(() => new PostgresRagDatabase(txProvider, { embeddingDimensions: bad })).toThrow(
+        /embeddingDimensions must be a positive integer/,
+      );
+    }
+    expect(() => new PostgresRagDatabase(txProvider, { embeddingDimensions: 3 })).not.toThrow();
+  });
+
+  it("test_dimension_mismatch: hybridSearch throws before any SQL", async () => {
+    const { txProvider, calls } = recordingTx();
+    const db = new PostgresRagDatabase(txProvider, { embeddingDimensions: 3 });
+    await expect(db.hybridSearch({ ...params, embeddingStr: "[1,2]" })).rejects.toThrow(
+      /dimension/i,
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it("test_dimension_mismatch: insertChunks and replaceSource throw before any SQL", async () => {
+    const { txProvider, calls } = recordingTx();
+    const db = new PostgresRagDatabase(txProvider, { embeddingDimensions: 3 });
+    const chunk = {
+      sourceType: "faq",
+      sourceId: "s",
+      chunkIndex: "0",
+      content: "c",
+      contentNormalized: "c",
+      language: "en",
+      embedding: [1, 2],
+      metadata: "{}",
+    };
+    await expect(db.insertChunks("t1", [chunk])).rejects.toThrow(/dimension/i);
+    await expect(db.replaceSource("t1", "faq", "s", [chunk])).rejects.toThrow(/dimension/i);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("matching dimensions pass; unset means no check", async () => {
+    const { txProvider } = recordingTx();
+    await new PostgresRagDatabase(txProvider, { embeddingDimensions: 2 }).hybridSearch(params);
+    await new PostgresRagDatabase(txProvider).hybridSearch({ ...params, embeddingStr: "[1,2,3]" });
+  });
+});
+
 describe("PostgresRagDatabase keyword leg chunk_index", () => {
   for (const [name, opts, lang] of [
     ["trigram", {}, "en"],

@@ -79,6 +79,12 @@ export interface PostgresRagDatabaseOptions {
    * and RagIndexer so indexing, querying, and routing stay consistent.
    */
   segmenter?: Segmenter;
+  /**
+   * Expected embedding dimension. When set, an embedding whose length differs is rejected with a
+   * clear error BEFORE any SQL runs (search and insert), instead of a pgvector error mid-query.
+   * Must be a positive integer. Default: unchecked.
+   */
+  embeddingDimensions?: number;
 }
 
 interface KeywordLegSql {
@@ -190,6 +196,7 @@ export class PostgresRagDatabase implements RagDatabase {
   private ivfflatMaxProbes?: number;
   private manageTransaction: boolean;
   private segmenter?: Segmenter;
+  private embeddingDimensions?: number;
 
   constructor(txProvider: TransactionProvider, options?: PostgresRagDatabaseOptions) {
     this.txProvider = txProvider;
@@ -212,6 +219,23 @@ export class PostgresRagDatabase implements RagDatabase {
     this.ivfflatMaxProbes = maxProbes;
     this.manageTransaction = options?.manageTransaction ?? true;
     this.segmenter = options?.segmenter;
+    const dims = options?.embeddingDimensions;
+    if (dims !== undefined && !(Number.isInteger(dims) && dims > 0)) {
+      throw new Error(`embeddingDimensions must be a positive integer (got ${dims})`);
+    }
+    this.embeddingDimensions = dims;
+  }
+
+  /** Reject an "[a,b,..]" vector literal whose length differs from embeddingDimensions (if set). */
+  private checkEmbedding(embeddingStr: string): void {
+    if (this.embeddingDimensions === undefined) return;
+    const inner = embeddingStr.trim().replace(/^\[/, "").replace(/\]$/, "").trim();
+    const actual = inner === "" ? 0 : inner.split(",").length;
+    if (actual !== this.embeddingDimensions) {
+      throw new Error(
+        `Embedding dimension mismatch: expected ${this.embeddingDimensions}, got ${actual}`,
+      );
+    }
   }
 
   /** True when the configured FTS strategy can apply attribute filters (the other legs always can). */
@@ -231,6 +255,8 @@ export class PostgresRagDatabase implements RagDatabase {
           "(set supportsAttributeFilters = true once it applies FtsContext.attributeFilter).",
       );
     }
+
+    if (!(params.skipLegs ?? []).includes("vector")) this.checkEmbedding(params.embeddingStr);
 
     const useBigm =
       this.cjk &&
@@ -480,6 +506,7 @@ export class PostgresRagDatabase implements RagDatabase {
     }>,
   ): Promise<void> {
     if (chunks.length === 0) return;
+    this.checkChunkEmbeddings(chunks);
 
     return this.txProvider.withConnection(async (client) => {
       const { sql, params } = this.buildInsert(tenantId, chunks);
@@ -517,6 +544,7 @@ export class PostgresRagDatabase implements RagDatabase {
       attributes?: string;
     }>,
   ): Promise<void> {
+    this.checkChunkEmbeddings(chunks);
     return this.txProvider.withConnection(async (client) => {
       const runReplace = async () => {
         await client.query(
@@ -549,6 +577,11 @@ export class PostgresRagDatabase implements RagDatabase {
         throw err;
       }
     });
+  }
+
+  private checkChunkEmbeddings(chunks: Array<{ embedding: number[] }>): void {
+    if (this.embeddingDimensions === undefined) return;
+    for (const c of chunks) this.checkEmbedding(`[${c.embedding.join(",")}]`);
   }
 
   async deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<void> {
