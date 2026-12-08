@@ -113,3 +113,56 @@ describe("applyLinearFusion", () => {
     expect(out[0].metadata).toEqual({ k: "v" });
   });
 });
+
+describe("applyLinearFusion leg stats", () => {
+  const mk = (id: string, score?: number) => ({
+    id,
+    content: id,
+    sourceType: "faq",
+    sourceId: id,
+    metadata: "{}",
+    ...(score === undefined ? {} : { score }),
+  });
+
+  it("test_raw_not_normalized: legScores are raw SQL scores, fused score is normalized", () => {
+    const out = applyLinearFusion(
+      [{ items: [mk("a", 0.9), mk("b", 0.5)] }, { items: [mk("a", 40)] }],
+      10,
+    );
+    const a = out.find((r) => r.content === "a");
+    expect(a?.legScores).toEqual({ vector: 0.9, keyword: 40 });
+    expect(a?.legRanks).toEqual({ vector: 1, keyword: 1 });
+    expect(a?.score).toBeCloseTo(2, 9); // 1 (minmax top) + 1 (lone hit)
+  });
+
+  it("test_missing_score: rank without score", () => {
+    const out = applyLinearFusion([{ items: [mk("a")] }], 5);
+    expect(out[0].legRanks).toEqual({ vector: 1 });
+    expect(out[0].legScores).toEqual({});
+  });
+
+  it("test_named_legs: name overrides position", () => {
+    const out = applyLinearFusion([{ name: "fts", items: [mk("a", 2)] }], 5);
+    expect(out[0].legRanks).toEqual({ fts: 1 });
+    expect(out[0].legScores).toEqual({ fts: 2 });
+  });
+
+  it("test_fused_unchanged: fused score and order match the unnamed call", () => {
+    const legs = [{ items: [mk("a", 0.9), mk("b", 0.5)] }, { items: [mk("b", 3), mk("c", 1)] }];
+    const out = applyLinearFusion(legs, 10, [2, 1]);
+    expect(out.map((r) => [r.content, r.score])).toEqual([
+      ["a", 2],
+      ["b", 1],
+      ["c", 0],
+    ]);
+    const named = applyLinearFusion(
+      [
+        { name: "vector", items: legs[0].items },
+        { name: "keyword", items: legs[1].items },
+      ],
+      10,
+      [2, 1],
+    );
+    expect(named.map((r) => [r.content, r.score])).toEqual(out.map((r) => [r.content, r.score]));
+  });
+});

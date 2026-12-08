@@ -6,6 +6,13 @@ import type { FtsContext, FtsStrategy, SqlClient, TransactionProvider } from "..
 import { assertValidFilter } from "../src/metadata/filterSchema.js";
 import type { HybridSearchParams } from "../src/types.js";
 
+/** Strip the new outer-select chunk_index so pre-0.7 byte snapshots still apply to the FTS legs. */
+const legacyShape = (sql: string) =>
+  sql.replace(
+    "source_id, chunk_index, metadata, attributes::text AS attributes",
+    "source_id, metadata, attributes::text AS attributes",
+  );
+
 function recordingTx() {
   const calls: Array<{ sql: string; params: unknown[] }> = [];
   const client: SqlClient = {
@@ -742,7 +749,7 @@ describe("PostgresRagDatabase attribute filters", () => {
       await new PostgresRagDatabase(txProvider, opts()).hybridSearch({ ...params, language: lang });
       const legs = calls
         .filter((c) => c.sql.includes("FROM rag_documents"))
-        .map((c) => ({ sql: c.sql, params: c.params }));
+        .map((c) => ({ sql: legacyShape(c.sql), params: c.params }));
       expect(legs).toEqual(NO_FILTER_SNAPSHOT[name]);
     });
 
@@ -875,7 +882,9 @@ describe("PostgresRagDatabase IVFFlat iterative scans", () => {
     const { txProvider, calls } = recordingTx();
     await new PostgresRagDatabase(txProvider).hybridSearch(params);
     const leg = calls.find((c) => c.sql.includes("embedding <=> $2::vector"));
-    expect({ sql: leg?.sql, params: leg?.params }).toEqual(NO_FILTER_SNAPSHOT.default?.[1]);
+    expect({ sql: legacyShape(leg?.sql ?? ""), params: leg?.params }).toEqual(
+      NO_FILTER_SNAPSHOT.default?.[1],
+    );
     expect(gucNames(calls)).toEqual(["ivfflat.probes=10"]);
   });
 
@@ -901,4 +910,24 @@ describe("PostgresRagDatabase IVFFlat iterative scans", () => {
       ).toThrow();
     }
   });
+});
+
+describe("PostgresRagDatabase keyword leg chunk_index", () => {
+  for (const [name, opts, lang] of [
+    ["trigram", {}, "en"],
+    ["bigm", { cjk: true }, "ja"],
+  ] as const) {
+    it(`test_keyword_chunk_index (${name}): outer select includes chunk_index`, async () => {
+      const { txProvider, calls } = recordingTx();
+      await new PostgresRagDatabase(txProvider, opts).hybridSearch({ ...params, language: lang });
+      const leg = calls.find(
+        (c) =>
+          c.sql.includes("FROM rag_documents") &&
+          (c.sql.includes("word_similarity") || c.sql.includes("show_bigm")),
+      );
+      expect(leg?.sql).toContain(
+        "SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score",
+      );
+    });
+  }
 });

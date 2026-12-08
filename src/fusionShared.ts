@@ -37,5 +37,6 @@ export function toRagResult(candidate: RankedCandidate, score: number): RagResul
     score,
     metadata: parseMetadata(candidate.metadata),
     attributes: safeParseAttributes(candidate.attributes ?? "[]"),
+    ...(candidate.chunkIndex !== undefined ? { chunkIndex: candidate.chunkIndex } : {}),
   };
 }

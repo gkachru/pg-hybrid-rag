@@ -47,6 +47,24 @@ describe("buildFilters", () => {
 });
 
 describe("toRankedCandidate", () => {
+  it("maps chunk_index to chunkIndex", () => {
+    const c = toRankedCandidate({
+      id: "x",
+      content: "c",
+      source_type: "faq",
+      source_id: "u",
+      metadata: "{}",
+      chunk_index: "2",
+      score: 0.5,
+    });
+    expect(c.chunkIndex).toBe("2");
+  });
+
+  it("test_no_chunk_column", () => {
+    const c = toRankedCandidate({ id: "x", content: "c", source_type: "faq", source_id: "u" });
+    expect("chunkIndex" in c).toBe(false);
+  });
+
   it("maps a row, defaulting null metadata to '{}'", () => {
     expect(
       toRankedCandidate({

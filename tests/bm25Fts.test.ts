@@ -17,6 +17,12 @@ function capturingClient(rows: Record<string, unknown>[] = []) {
 const base = { tenantId: "t1", language: "en", candidateLimit: 10 };
 
 describe("Bm25Fts", () => {
+  it("selects chunk_index", async () => {
+    const { client, calls } = capturingClient();
+    await new Bm25Fts().search(client, { ...base, query: "phones", synonyms: new Map() });
+    expect(calls[0].sql).toContain("source_id, chunk_index, metadata");
+  });
+
   it("emits the <@> BM25 SQL with negated score and ascending order", async () => {
     const { client, calls } = capturingClient();
     await new Bm25Fts().search(client, { ...base, query: "best phones", synonyms: new Map() });

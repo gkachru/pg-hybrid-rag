@@ -37,6 +37,16 @@ describe("toRagResult", () => {
   });
 });
 
+describe("toRagResult chunkIndex", () => {
+  const base = { id: "x", content: "C", sourceType: "faq", sourceId: "1", metadata: "{}" };
+  it("copies chunkIndex when present", () => {
+    expect(toRagResult({ ...base, chunkIndex: "3" }, 1).chunkIndex).toBe("3");
+  });
+  it("omits the key when absent", () => {
+    expect("chunkIndex" in toRagResult(base, 1)).toBe(false);
+  });
+});
+
 describe("toRagResult attributes", () => {
   const base = { id: "x", content: "C", sourceType: "faq", sourceId: "1", metadata: "{}" };
   it("returns parsed attributes", () => {

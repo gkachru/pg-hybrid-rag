@@ -34,7 +34,7 @@ export class TsvectorFts implements FtsStrategy {
 
     // attributes is cast to text above the LIMIT so the cast runs on <= candidateLimit rows.
     const sql = `
-          SELECT id, content, source_type, source_id, metadata, attributes::text AS attributes, score
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score
           FROM (
             SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,
                    ts_rank_cd(content_tsvector, ${tsExpr}) as score

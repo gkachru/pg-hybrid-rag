@@ -577,6 +577,99 @@ describe("RagPipeline", () => {
       expect(results.map((r) => r.content)).toEqual(["doc-0", "doc-1"]);
     });
 
+    it("passes legs named vector/keyword/fts so fused results carry per-leg stats", async () => {
+      const row = (content: string, sourceId: string, score: number) => ({
+        content,
+        sourceType: "faq",
+        sourceId,
+        metadata: "{}",
+        score,
+      });
+      vectorRows = [row("A", "1", 0.9)] as typeof vectorRows;
+      keywordRows = [row("A", "1", 0.4)] as typeof keywordRows;
+      ftsRows = [];
+      const p = new RagPipeline({ tenantId: "tenant-1", db: mockDb, embedder: mockEmbedder });
+      const [top] = await p.search("test", { language: "en" });
+      expect(top.legScores).toEqual({ vector: 0.9, keyword: 0.4 });
+      expect(top.legRanks).toEqual({ vector: 1, keyword: 1 });
+    });
+
+    it("test_rerank_putback: reranker output (fresh objects) regains legScores/legRanks", async () => {
+      vectorRows = [
+        {
+          content: "A",
+          sourceType: "faq",
+          sourceId: "1",
+          chunkIndex: "0",
+          metadata: "{}",
+          score: 0.9,
+        },
+        {
+          content: "B",
+          sourceType: "faq",
+          sourceId: "2",
+          chunkIndex: "0",
+          metadata: "{}",
+          score: 0.8,
+        },
+      ] as typeof vectorRows;
+      keywordRows = [];
+      ftsRows = [];
+      const reranker: RerankerProvider = {
+        rerank: async (_q, results) =>
+          results.map((r, i) => ({
+            content: r.content,
+            sourceType: r.sourceType,
+            sourceId: r.sourceId,
+            chunkIndex: r.chunkIndex,
+            metadata: r.metadata,
+            attributes: r.attributes,
+            score: i === 0 ? 0.1 : 0.95,
+          })),
+      };
+      const p = new RagPipeline({
+        tenantId: "tenant-1",
+        db: mockDb,
+        embedder: mockEmbedder,
+        reranker,
+      });
+      const results = await p.search("test", { rerank: true, language: "en" });
+      expect(results[0].content).toBe("B");
+      expect(results[0].score).toBe(0.95);
+      expect(results[0].legScores).toEqual({ vector: 0.8 });
+      expect(results[0].legRanks).toEqual({ vector: 2 });
+    });
+
+    it("test_rerank_error_fallback_keeps_stats", async () => {
+      vectorRows = [
+        {
+          content: "A",
+          sourceType: "faq",
+          sourceId: "1",
+          chunkIndex: "0",
+          metadata: "{}",
+          score: 0.9,
+        },
+      ] as typeof vectorRows;
+      keywordRows = [];
+      ftsRows = [];
+      const reranker: RerankerProvider = {
+        rerank: async () => {
+          throw new Error("down");
+        },
+      };
+      const p = new RagPipeline({
+        tenantId: "tenant-1",
+        db: mockDb,
+        embedder: mockEmbedder,
+        reranker,
+      });
+      const results = await p.search("test", { rerank: true, language: "en" });
+      expect(results).toHaveLength(1);
+      expect(results[0].legScores).toEqual({ vector: 0.9 });
+      expect(results[0].legRanks).toEqual({ vector: 1 });
+    });
+
     it("does not rerank when rerank=false (default)", async () => {
       const reranker = {
         rerank: mock(async (_q: string, results: unknown[]) => results),

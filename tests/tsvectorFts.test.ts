@@ -29,6 +29,14 @@ function capturingClient(rows: Record<string, unknown>[] = []) {
 const base = { tenantId: "t1", language: "en", candidateLimit: 10 };
 
 describe("TsvectorFts", () => {
+  it("selects chunk_index in the outer query", async () => {
+    const { client, calls } = capturingClient();
+    await new TsvectorFts().search(client, { ...base, query: "phones", synonyms: new Map() });
+    expect(calls[0].sql).toMatch(
+      /SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text/,
+    );
+  });
+
   it("uses to_tsquery for multi-term / synonym queries and passes the OR-group string", async () => {
     const { client, calls } = capturingClient();
     const synonyms = makeLookup([{ lang: "en", term: "phones", expansions: ["smartphones"] }]);

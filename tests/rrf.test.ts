@@ -203,3 +203,52 @@ describe("applyRRF", () => {
     expect(f?.score).toBeCloseTo(1 / 61, 5);
   });
 });
+
+describe("applyRRF leg stats", () => {
+  const mk = (id: string, score?: number) => ({
+    id,
+    content: id,
+    sourceType: "faq",
+    sourceId: id,
+    metadata: "{}",
+    ...(score === undefined ? {} : { score }),
+  });
+
+  it("records per-leg raw scores and ranks by position", () => {
+    const out = applyRRF([{ items: [mk("a", 0.9)] }, { items: [mk("b", 5), mk("a", 0.4)] }], 60, 5);
+    const a = out.find((r) => r.content === "a");
+    expect(a?.legScores).toEqual({ vector: 0.9, keyword: 0.4 });
+    expect(a?.legRanks).toEqual({ vector: 1, keyword: 2 });
+  });
+
+  it("test_missing_score: rank is recorded without a score", () => {
+    const out = applyRRF([{ items: [mk("a")] }], 60, 5);
+    expect(out[0].legRanks).toEqual({ vector: 1 });
+    expect(out[0].legScores).toEqual({});
+  });
+
+  it("test_named_legs: name overrides position", () => {
+    const out = applyRRF([{ name: "fts", items: [mk("a", 2)] }, { items: [mk("a", 3)] }], 60, 5);
+    expect(out[0].legRanks).toEqual({ fts: 1, keyword: 1 });
+    expect(out[0].legScores).toEqual({ fts: 2, keyword: 3 });
+  });
+
+  it("test_fused_unchanged: fused score and order are unaffected by names/scores", () => {
+    const legs = [{ items: [mk("a", 0.9), mk("b", 0.8)] }, { items: [mk("b", 7), mk("c", 6)] }];
+    const out = applyRRF(legs, 60, 10, [2, 1]);
+    expect(out.map((r) => r.content)).toEqual(["b", "a", "c"]);
+    expect(out[0].score).toBe(2 / 62 + 1 / 61);
+    expect(out[1].score).toBe(2 / 61);
+    expect(out[2].score).toBe(1 / 62);
+    const named = applyRRF(
+      [
+        { name: "vector", items: legs[0].items },
+        { name: "keyword", items: legs[1].items },
+      ],
+      60,
+      10,
+      [2, 1],
+    );
+    expect(named.map((r) => [r.content, r.score])).toEqual(out.map((r) => [r.content, r.score]));
+  });
+});

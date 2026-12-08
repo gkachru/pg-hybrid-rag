@@ -81,6 +81,8 @@ export function toRankedCandidate(row: Record<string, unknown>): RankedCandidate
     sourceId: row.source_id as string | null,
     metadata: (row.metadata as string) || "{}",
     attributes: (row.attributes as string | undefined) ?? "[]",
+    // Only when the row carries chunk_index, so older fixtures keep the key absent (not undefined).
+    ...(row.chunk_index != null ? { chunkIndex: String(row.chunk_index) } : {}),
     // Carry the leg's score only when present, so candidates built without a score column
     // (and existing exact-match test fixtures) keep the key absent rather than NaN.
     ...(row.score != null ? { score: Number(row.score) } : {}),

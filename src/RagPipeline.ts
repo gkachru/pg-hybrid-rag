@@ -20,6 +20,7 @@ import {
   validateFilter,
 } from "./metadata/filterSchema.js";
 import { stripTrailingPunctuation } from "./punctuation.js";
+import { restoreLegStats } from "./rerankPutBack.js";
 import { applyRRF } from "./rrf.js";
 import { removeStopWords } from "./stopWords.js";
 import type {
@@ -433,9 +434,9 @@ export class RagPipeline {
           ? Math.max(opts.topK, opts.rerankCandidates ?? opts.topK)
           : opts.topK;
         const legsForFusion = [
-          { items: results.vectorRows },
-          { items: results.keywordRows },
-          { items: results.ftsRows },
+          { items: results.vectorRows, name: "vector" as const },
+          { items: results.keywordRows, name: "keyword" as const },
+          { items: results.ftsRows, name: "fts" as const },
         ];
         const fusionWeights = [opts.vectorWeight, opts.keywordWeight, opts.ftsWeight];
         const fused =
@@ -460,8 +461,12 @@ export class RagPipeline {
           filtered = await this.tracer.startActiveSpan("rag.rerank", async (rerankSpan) => {
             try {
               rerankSpan.setAttribute("inputCount", filtered.length);
-              const reranked =
-                (await this.reranker?.rerank(naturalQuery, filtered, opts.topK)) ?? filtered;
+              // Rerankers return fresh objects without per-leg stats: restore them from the
+              // fused candidates so legScores/legRanks survive reranking.
+              const reranked = restoreLegStats(
+                (await this.reranker?.rerank(naturalQuery, filtered, opts.topK)) ?? filtered,
+                filtered,
+              );
 
               // Two independent floors; a result must clear both active ones.
               //  - relative: a fraction of the top reranked score. Model-agnostic (reranker score

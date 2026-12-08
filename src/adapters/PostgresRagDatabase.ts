@@ -98,7 +98,7 @@ function buildTrigramKeywordSql(params: HybridSearchParams): KeywordLegSql {
   // attributes is cast to text only in the outer query, above the LIMIT, so the cast runs on at
   // most candidateLimit rows instead of every matched row below the Sort.
   const sql = `
-          SELECT id, content, source_type, source_id, metadata, attributes::text AS attributes, score
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score
           FROM (
             SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,
                    word_similarity($2, content_normalized) as score
@@ -146,7 +146,7 @@ function buildBigmCoverageKeywordSql(params: HybridSearchParams): KeywordLegSql 
           WITH q AS (
             SELECT ARRAY(SELECT b FROM unnest(show_bigm($2)) AS b WHERE b NOT LIKE '% %') AS qb
           )
-          SELECT id, content, source_type, source_id, metadata, attributes::text AS attributes, score
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score
           FROM (
             SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, score FROM (
               SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,
@@ -266,7 +266,7 @@ export class PostgresRagDatabase implements RagDatabase {
             const sql = iterative
               ? `
           WITH candidates AS MATERIALIZED (
-            SELECT id, content, source_type, source_id, metadata, attributes::text AS attributes,
+            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
                    embedding <=> $2::vector AS distance
             FROM rag_documents
             WHERE tenant_id = $1
@@ -274,14 +274,14 @@ export class PostgresRagDatabase implements RagDatabase {
             ORDER BY embedding <=> $2::vector
             LIMIT $4
           )
-          SELECT id, content, source_type, source_id, metadata, attributes, 1 - distance AS score
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score
           FROM candidates
           WHERE 1 - distance >= $3
           ORDER BY distance + 0
           LIMIT $4
         `
               : `
-          SELECT id, content, source_type, source_id, metadata, attributes::text AS attributes,
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
                  1 - (embedding <=> $2::vector) as score
           FROM rag_documents
           WHERE tenant_id = $1

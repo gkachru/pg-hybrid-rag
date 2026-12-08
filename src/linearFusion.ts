@@ -1,5 +1,6 @@
 import { toRagResult } from "./fusionShared.js";
-import type { FusionNormalizer, RagResult, RankedCandidate } from "./types.js";
+import { type LegStats, legStatsFor, recordLegStat, resolveLegName } from "./legStats.js";
+import type { FusionNormalizer, LegName, RagResult, RankedCandidate } from "./types.js";
 
 /**
  * Normalize one leg's candidate scores into a comparable range so a weighted sum across legs
@@ -37,19 +38,22 @@ function normalizeLeg(items: RankedCandidate[], method: FusionNormalizer): numbe
  * magnitudes (not just rank). Leg/weight order matches applyRRF: [vector, keyword, fts].
  */
 export function applyLinearFusion(
-  legs: Array<{ items: RankedCandidate[] }>,
+  legs: Array<{ items: RankedCandidate[]; name?: LegName }>,
   topK: number,
   weights?: number[],
   normalizer: FusionNormalizer = "minmax",
 ): RagResult[] {
   const scoreMap = new Map<string, { score: number; candidate: RankedCandidate }>();
+  const stats = new Map<string, LegStats>();
 
   for (let legIdx = 0; legIdx < legs.length; legIdx++) {
     const leg = legs[legIdx];
+    const legName = resolveLegName(leg, legIdx);
     const w = weights?.[legIdx] ?? 1;
     const normalized = normalizeLeg(leg.items, normalizer);
     for (let i = 0; i < leg.items.length; i++) {
       const item = leg.items[i];
+      recordLegStat(stats, item, legName, i);
       const contribution = w * normalized[i];
       const existing = scoreMap.get(item.id);
       if (existing) {
@@ -63,5 +67,8 @@ export function applyLinearFusion(
   return Array.from(scoreMap.values())
     .sort((a, b) => b.score - a.score)
     .slice(0, topK)
-    .map(({ score, candidate }) => toRagResult(candidate, score));
+    .map(({ score, candidate }) => ({
+      ...toRagResult(candidate, score),
+      ...legStatsFor(stats, candidate.id),
+    }));
 }
