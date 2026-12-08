@@ -19,6 +19,7 @@ import {
   type ValidatedFilter,
   validateFilter,
 } from "./metadata/filterSchema.js";
+import { findNearDuplicates } from "./nearDuplicates.js";
 import { stripTrailingPunctuation } from "./punctuation.js";
 import { restoreLegStats } from "./rerankPutBack.js";
 import { applyRRF } from "./rrf.js";
@@ -26,6 +27,8 @@ import { removeStopWords } from "./stopWords.js";
 import type {
   FilterLimits,
   MetadataCatalog,
+  NearDuplicate,
+  NearDuplicateOptions,
   RagResult,
   RagSearchOptions,
   SearchDiagnostics,
@@ -33,6 +36,7 @@ import type {
   SimilarToOptions,
   SourceReference,
   VectorQueryDeps,
+  VectorReference,
   VectorSearchOptions,
 } from "./types.js";
 import { searchByVector, similarTo } from "./vectorQueries.js";
@@ -176,6 +180,14 @@ export class RagPipeline {
   /** Chunks most similar to an already-indexed chunk/source. */
   async similarTo(ref: SourceReference, options?: SimilarToOptions): Promise<RagResult[]> {
     return similarTo(this.vectorDeps(), ref, options);
+  }
+
+  /** Near-duplicate pairs for a vector or an indexed source. */
+  async findNearDuplicates(
+    ref: VectorReference,
+    options: NearDuplicateOptions,
+  ): Promise<NearDuplicate[]> {
+    return findNearDuplicates(this.vectorDeps(), ref, options);
   }
 
   async search(query: string, options: RagSearchOptions = {}): Promise<RagResult[]> {

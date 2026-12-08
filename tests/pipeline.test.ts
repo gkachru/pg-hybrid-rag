@@ -1330,4 +1330,23 @@ describe("RagPipeline vector delegations", () => {
     // No query embedding for a caller-supplied vector.
     expect(mockEmbedQuery).not.toHaveBeenCalled();
   });
+  it("findNearDuplicates delegates with this tenant and collapses per source", async () => {
+    const row = (id: string, chunkIndex: string, score: number) => ({
+      id,
+      content: "c",
+      sourceType: "faq",
+      sourceId: "u1",
+      chunkIndex,
+      metadata: "{}",
+      attributes: "[]",
+      score,
+    });
+    const vectorSearch = mock(async (_p: unknown) => [row("a", "0", 0.95), row("b", "1", 0.97)]);
+    const db = { ...mockDb, vectorSearch } as RagDatabase;
+    const p = new RagPipeline({ tenantId: "tenant-9", db, embedder: mockEmbedder });
+    const out = await p.findNearDuplicates({ vector: [1, 0] }, { threshold: 0.9 });
+    expect(out).toHaveLength(1);
+    expect(out[0].score).toBe(0.97);
+    expect((vectorSearch.mock.calls[0][0] as { tenantId: string }).tenantId).toBe("tenant-9");
+  });
 });
