@@ -28,7 +28,9 @@ cd examples && podman compose up -d db   # or: docker compose up -d db
 PG_INTEGRATION=1 POSTGRES_USER=user POSTGRES_PASSWORD=password bun test tests/integration
 ```
 
-`pgHarness.ts` captures the **real** SQL+params the adapter issues (no hand-copied SQL → can't drift), then EXPLAINs each with seq scans penalized AND the tenant btrees hidden, so a leg must use its own vector/GIN/BM25 index or fail. Covers: ivfflat/vchordrq vector, pg_trgm keyword, pg_bigm CJK keyword, tsvector FTS (both `plainto`/`to_tsquery` forms), BM25 partial-index routing, and the migration-016 `idx_rag_source` delete path.
+`pgHarness.ts` captures the **real** SQL+params the adapter issues (no hand-copied SQL → can't drift), then EXPLAINs each with seq scans penalized AND the tenant btrees hidden, so a leg must use its own vector/GIN/BM25 index or fail. Covers: ivfflat/vchordrq vector, pg_trgm keyword, pg_bigm CJK keyword, tsvector FTS (both `plainto`/`to_tsquery` forms), BM25 partial-index routing, the migration-016 `idx_rag_source` delete path, and the 0.7.0 paths (`kaExport`, `kaRetention`, `kaVector`): export and retention must use their 023/024 btrees with no Sort node, and reference "all" scans only its capped chunks.
+
+Gotchas: on the tiny test tables the planner picks a Sort even when an ordered index path exists, so no-Sort assertions pass `["enable_sort = off"]` to `explain()` and check `sortNodeTypes`. A new `rag_documents` index must be added to the hidden-index lists in the `indexUsage`, `attributeFilters` and `filterUnderReturn` tests, or those legs may silently pick it.
 
 ### Benchmark regression check (`examples/benchmark/regression.ts`)
 
@@ -105,8 +107,9 @@ Three-way hybrid search fused via RRF:
 | `sql/020_stop_words_unique.sql` | Dedupes `rag_stop_words`, unique index on `(tenant_id, language, word)` |
 | `sql/021_force_rls.sql` | `FORCE ROW LEVEL SECURITY` on the tenant tables (only with `rls`); header documents how a future backfill lifts it |
 | `sql/022_rls_empty_tenant.sql` | Recreates the tenant policies with `NULLIF(current_setting(...), '')` so an emptied GUC matches no rows instead of failing `::uuid` (only with `rls`) |
-| `sql/023_created_at_index.sql` | `(tenant_id, source_type, created_at, id)` btree for the export keyset path; plain `CREATE INDEX` (header documents building it CONCURRENTLY first on large tables) |
-| `src/vectorQueries.ts` | `searchByVector` / `similarTo` over `RagDatabase.vectorSearch` (cosine score, `vectorMinScore` default 0, reference modes all/mean/first) |
+| `sql/023_created_at_index.sql` | `(tenant_id, source_type, created_at, id)` btree for export with `sourceTypes` (one ordered LIMIT scan per type, UNION ALL) and `deleteOlderThan` (no ORDER BY); plain `CREATE INDEX` (header documents building it CONCURRENTLY first on large tables) |
+| `sql/024_tenant_created_index.sql` | `(tenant_id, created_at, id)` btree for export with no `sourceTypes`; same CONCURRENTLY note |
+| `src/vectorQueries.ts` | `searchByVector` / `similarTo` over `RagDatabase.vectorSearch` (cosine score, `vectorMinScore` default 0, reference modes all/mean/first; "all" scans at most `MAX_REFERENCE_CHUNKS` = 20 chunks in chunk-index order, module-internal in `vectorRefSql.ts`) |
 | `src/nearDuplicates.ts` | `findNearDuplicates`: one best chunk per source at or above a threshold |
 | `src/rerankPutBack.ts` | `restoreLegStats`: copies `legScores`/`legRanks` back onto reranked results by `(sourceType, sourceId, chunkIndex)` |
 | `src/legStats.ts` | Per-leg score/rank collection used by RRF and linear fusion (`RagResult.legScores`/`legRanks`) |
@@ -114,7 +117,7 @@ Three-way hybrid search fused via RRF:
 | `src/adapters/pgContext.ts` | `PgContext`: shared transaction/GUC helpers for the `pg*` modules |
 | `src/adapters/vectorSql.ts`, `vectorOnlySql.ts`, `vectorRefSql.ts` | Pure SQL builders: hybrid vector leg, vector-only search, reference-based search |
 | `src/adapters/pgVectorSearch.ts`, `pgExport.ts`, `pgRetention.ts` | `PostgresRagDatabase` delegations for `vectorSearch`, `exportVectors`, `deleteOlderThan` (SQL in `exportSql.ts`, `retentionSql.ts`) |
-| `sql/001-023_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
+| `sql/001-024_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
 
 ## Design patterns
 
@@ -135,7 +138,7 @@ Three-way hybrid search fused via RRF:
 - **Token-limit chunking** — Chunker accepts `{ tokenLimit }` and computes per-language char limits using heuristic chars-per-token ratios (0.8 safety margin). Produces denser chunks for Latin scripts (~3x vs flat char limit).
 - **Pluggable chunk prefix** — `prefixFn?: (metadata: Record<string, string>) => string | undefined` in `ChunkerConfig`. Called once per chunk batch; return a label (e.g. `[Name | Brand]`) or `undefined` to skip. Replaces the old hardcoded name/brand extraction.
 - **Pluggable chunker** — `ChunkingProvider` interface lets consumers swap in alternative chunking libraries (e.g. chonkie).
-- **Batch inserts** — PostgresRagDatabase inserts all chunks in a single INSERT statement.
+- **Batch inserts** — PostgresRagDatabase inserts all chunks in a single INSERT statement (10 bind params per row, so one call fails above 6553 chunks: Postgres' 65535-parameter limit).
 - **Punctuation handling** — trailing punctuation stripped before matching (Latin, Hindi, Arabic, CJK).
 - **Pluggable FTS strategy** — the FTS leg is an injectable `FtsStrategy` on `PostgresRagDatabase` (`fts` option). `TsvectorFts` (default) uses tsvector/tsquery + `rag_fts_config()`; `Bm25Fts` uses pg_textsearch BM25 (`content_normalized <@> query`, dropping zero-score non-matches so only genuine lexical hits feed RRF — pg_textsearch otherwise pads top-K up to LIMIT, and RRF fuses by rank). The pipeline passes `synonymLookup` (not a pre-built tsquery); the strategy builds its own query form (`buildFtsQuery` vs `buildBm25Query`).
 - **BM25 per-language partial indexes** — `Bm25Fts` scopes the FTS leg to `params.language`'s group via `bm25LanguagePredicate()` so the planner uses the matching partial `bm25` index. The bm25 indexes match `content_normalized` (migration 015 rebuilds migration 011's raw-`content` indexes on the normalized column, so a normalized query — e.g. Arabic orthographic folds — aligns with indexed content like the pg_trgm/tsvector legs). `BM25_LANGUAGE_GROUPS` (TS) and the `sql/011` + `sql/015` literals are kept in sync by a test.
@@ -144,7 +147,7 @@ Three-way hybrid search fused via RRF:
 
 ## Schema
 
-- `rag_documents` — chunks with 384-dim embeddings, auto-populated tsvector (language-aware), metadata JSON, per-tenant
+- `rag_documents` — chunks with `vector(N)` embeddings (`ragMigrate` `embeddingDimensions`, default 384, fresh installs only), auto-populated tsvector (language-aware), metadata JSON, per-tenant
 - `rag_documents.attributes` — JSONB array of typed, namespaced attribute entries (migration 017, GIN-indexed); `[]` for legacy rows
 - `rag_metadata_registry` — per-tenant registered metadata keys (migration 018; RLS in 019)
 - `rag_stop_words` — per-tenant, per-language stop words
