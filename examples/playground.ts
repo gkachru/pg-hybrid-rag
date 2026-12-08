@@ -15,15 +15,20 @@
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import {
+  type AttributeInput,
   Bm25Fts,
+  CachingMetadataCatalog,
   CachingStopWordsLoader,
   CachingSynonymLoader,
   Chunker,
+  type FilterExpression,
   IntlSegmenterAdapter,
   LanguageNormalizer,
   normalizeForLanguage,
   OpenAiCompatibleEmbedder,
+  OpenAiCompatibleFilterModel,
   PostgresRagDatabase,
+  RagExporter,
   RagIndexer,
   RagPipeline,
   type RagResult,
@@ -60,6 +65,11 @@ if (!EMBEDDING_BASE_URL || !EMBEDDING_API_KEY || !EMBEDDING_MODEL) {
   );
   process.exit(1);
 }
+
+// Optional chat model for the autoFilter demo (step 8). Needs strict json_schema output.
+const FILTER_MODEL_BASE_URL = process.env.FILTER_MODEL_BASE_URL;
+const FILTER_MODEL_API_KEY = process.env.FILTER_MODEL_API_KEY;
+const FILTER_MODEL = process.env.FILTER_MODEL;
 
 const PLAYGROUND_DB = "maxai_rag_playground";
 const TENANT_ID = "00000000-0000-0000-0000-000000000099";
@@ -821,6 +831,12 @@ async function main() {
       console.log(`${"─".repeat(80)}`);
     }
 
+    // Step 8: Typed attributes, metadata filters, catalog and autoFilter (0.6.0)
+    await attributeDemo({ txProvider, db, chunker, indexer, pipeline });
+
+    // Step 9: Per-leg stats, vector-only search, near-duplicates, export, retention (0.7.0)
+    await vectorToolsDemo({ db, chunker, indexer, pipeline });
+
     // Close playground connection before dropping. Bounded timeout: if a search leg
     // errored, hybridSearch's fail-fast Promise.all can reject while sibling legs are
     // still in flight on reserved connections, and a bare sql.end() then waits on them
@@ -832,12 +848,238 @@ async function main() {
     throw err;
   }
 
-  // Step 8: Drop the playground database
-  console.log(`\n8. Dropping database "${PLAYGROUND_DB}"...`);
+  // Step 10: Drop the playground database
+  console.log(`\n10. Dropping database "${PLAYGROUND_DB}"...`);
   await dropPlaygroundDb();
   console.log("   Dropped.\n");
 
   console.log("=== Done ===\n");
+}
+
+// ── Feature demos ───────────────────────────────────────────────────────────
+
+interface DemoContext {
+  txProvider: TransactionProvider;
+  db: PostgresRagDatabase;
+  chunker: Chunker;
+  indexer: RagIndexer;
+  pipeline: RagPipeline;
+}
+
+/** Category and price per English product. Prices are the ones stated in the product text. */
+const PRODUCT_ATTRIBUTES: Record<string, { category: string; price: string }> = {
+  "00000000-0000-0000-0000-000000000001": { category: "footwear", price: "12995" },
+  "00000000-0000-0000-0000-000000000002": { category: "phone", price: "129999" },
+  "00000000-0000-0000-0000-000000000003": { category: "audio", price: "29990" },
+  "00000000-0000-0000-0000-000000000004": { category: "laptop", price: "114900" },
+  "00000000-0000-0000-0000-000000000005": { category: "home", price: "62900" },
+};
+
+function printResults(results: RagResult[]): void {
+  if (results.length === 0) {
+    console.log("    (no results)");
+    return;
+  }
+  for (const r of results) {
+    const snippet = r.content.slice(0, 70).replace(/\n/g, " ");
+    console.log(`    [${r.score.toFixed(3)}] ${r.sourceType}/${r.sourceId} — ${snippet}...`);
+  }
+}
+
+async function attributeDemo({ txProvider, db, chunker, indexer, pipeline }: DemoContext) {
+  console.log("\n8. Typed attributes and metadata filters (0.6.0)\n");
+
+  // Re-index the English products with attributes. index() replaces a source's chunks, so this
+  // only adds attributes. All other rows keep attributes = [] (like rows indexed before 0.6.0).
+  for (const product of PRODUCTS) {
+    const meta = PRODUCT_ATTRIBUTES[product.id];
+    if (!meta) continue;
+    const attributes: AttributeInput[] = [
+      { ns: "shop", key: "category", type: "string", format: "enum", value: meta.category },
+      { ns: "shop", key: "brand", type: "string", value: product.brand },
+      { ns: "shop", key: "price", type: "number", format: "decimal", value: meta.price },
+    ];
+    const chunks = await chunker.chunkSegmented(product.text, {
+      name: product.name,
+      brand: product.brand,
+      language: "en",
+    });
+    await indexer.index("product", product.id, chunks, "en", { attributes });
+    console.log(`   Attributes on "${product.name}": ${meta.category}, Rs ${meta.price}`);
+  }
+
+  const filtered: Array<{ desc: string; q: string; filter: FilterExpression }> = [
+    {
+      desc: 'price < 50000 (decimal string needs type: "number")',
+      q: "wireless",
+      filter: { ns: "shop", key: "price", op: "lt", value: "50000", type: "number" },
+    },
+    {
+      desc: "category in [audio, phone] AND NOT brand = Samsung",
+      q: "battery life",
+      filter: {
+        and: [
+          { ns: "shop", key: "category", op: "equals", value: ["audio", "phone"] },
+          { not: { ns: "shop", key: "brand", op: "equals", value: "Samsung" } },
+        ],
+      },
+    },
+    {
+      desc: "shop.price exists: false (rows without attributes match)",
+      q: "return policy",
+      filter: { ns: "shop", key: "price", op: "exists", value: false },
+    },
+  ];
+  for (const { desc, q, filter } of filtered) {
+    console.log(`\n  Query: "${q}" filter: ${desc}`);
+    const results = await pipeline.search(q, { topK: 3, language: "en", filter });
+    printResults(results);
+    const top = results[0];
+    if (top) {
+      const attrs = top.attributes.map((a) => `${a.ns}.${a.key}=${JSON.stringify(a.value)}`);
+      console.log(`    attributes of top hit: ${attrs.length > 0 ? attrs.join(", ") : "[]"}`);
+    }
+  }
+
+  // Catalog: observed keys (from indexed rows) merged with registered ones.
+  const catalog = new CachingMetadataCatalog({ txProvider });
+  await catalog.register(TENANT_ID, [
+    {
+      ns: "shop",
+      key: "category",
+      description: "Product category",
+      type: "string",
+      format: "enum",
+      allowedValues: ["footwear", "phone", "audio", "laptop", "home"],
+    },
+    { ns: "shop", key: "price", description: "Price in Indian rupees", type: "number" },
+  ]);
+  const described = await catalog.describe(TENANT_ID);
+  console.log("\n  Metadata catalog:");
+  for (const key of described.keys) {
+    const docs = key.observed.reduce((n, o) => n + o.articleCount, 0);
+    const top = (key.topValues ?? []).map((t) => t.value).join(", ");
+    console.log(
+      `    ${key.ns}.${key.key} registered=${key.registered} articles=${docs}${top ? ` top=[${top}]` : ""}`,
+    );
+  }
+
+  // autoFilter: a chat model turns the query into a filter. Skipped without FILTER_MODEL_* vars.
+  if (!FILTER_MODEL_BASE_URL || !FILTER_MODEL) {
+    console.log("\n  autoFilter: skipped (set FILTER_MODEL_BASE_URL and FILTER_MODEL to run it)");
+    return;
+  }
+  const filterModel = new OpenAiCompatibleFilterModel({
+    baseUrl: FILTER_MODEL_BASE_URL,
+    model: FILTER_MODEL,
+    ...(FILTER_MODEL_API_KEY ? { apiKey: FILTER_MODEL_API_KEY } : {}),
+  });
+  const autoPipeline = new RagPipeline({
+    tenantId: TENANT_ID,
+    db,
+    embedder,
+    normalizer,
+    segmenter,
+    logger,
+    metadataCatalog: catalog,
+    filterModel,
+  });
+  const q = "audio products under 50000 rupees";
+  const { results, diagnostics } = await autoPipeline.searchWithDiagnostics(q, {
+    topK: 3,
+    language: "en",
+    autoFilter: true,
+  });
+  console.log(`\n  autoFilter query: "${q}"`);
+  console.log(`    status=${diagnostics.generatedFilterStatus}`);
+  console.log(`    generated=${JSON.stringify(diagnostics.generatedFilter)}`);
+  if (diagnostics.generatedFilterErrors?.length) {
+    console.log(`    errors=${diagnostics.generatedFilterErrors.join("; ")}`);
+  }
+  console.log(`    retriedWithoutGeneratedFilter=${diagnostics.retriedWithoutGeneratedFilter}`);
+  printResults(results);
+}
+
+async function vectorToolsDemo({
+  db,
+  chunker,
+  indexer,
+  pipeline,
+}: Omit<DemoContext, "txProvider">) {
+  console.log("\n9. Vector tools, export and retention (0.7.0)\n");
+
+  // Per-leg stats on hybrid results.
+  const legQ = "Sony headphones price";
+  console.log(`  Per-leg stats for "${legQ}":`);
+  for (const r of await pipeline.search(legQ, { topK: 3, language: "en" })) {
+    const legs = (["vector", "keyword", "fts"] as const)
+      .map((leg) => {
+        const score = r.legScores?.[leg];
+        return score === undefined ? `${leg}=-` : `${leg}=${score.toFixed(3)}#${r.legRanks?.[leg]}`;
+      })
+      .join(" ");
+    console.log(`    ${r.sourceType}/${r.sourceId} chunk ${r.chunkIndex ?? "?"}: ${legs}`);
+  }
+
+  // Vector-only search with a vector you already have. Score is cosine similarity.
+  const vector = await embedder.embedQuery("noise cancelling headphones");
+  console.log("\n  searchByVector (embedding of 'noise cancelling headphones'):");
+  printResults(await pipeline.searchByVector(vector, { topK: 3, languages: ["en"] }));
+
+  // Nearest neighbors of a stored source, using its stored embeddings.
+  console.log("\n  similarTo product/...0003 (Sony WH-1000XM5), reference=mean:");
+  printResults(
+    await pipeline.similarTo(
+      {
+        sourceType: "product",
+        sourceId: "00000000-0000-0000-0000-000000000003",
+        reference: "mean",
+      },
+      { topK: 3 },
+    ),
+  );
+
+  // Index a copy of the return-policy FAQ under a scratch source type, with precomputed
+  // embeddings (the indexer does not call the embedder). It is then a near-duplicate.
+  const faq = FAQ_ENTRIES[0];
+  if (!faq) throw new Error("FAQ_ENTRIES is empty");
+  const scratchId = "00000000-0000-0000-0000-5c0000000001";
+  const chunks = await chunker.chunkSegmented(faq.text, { language: "en" });
+  const embeddings = await embedder.embedDocuments(chunks.map((c) => c.content));
+  await indexer.index("scratch", scratchId, chunks, "en", { embeddings });
+  console.log(
+    `\n  Indexed scratch/${scratchId} with ${embeddings.length} precomputed embedding(s)`,
+  );
+
+  const faqRef = { sourceType: "faq", sourceId: faq.id };
+  const showDuplicates = async (label: string) => {
+    const dups = await pipeline.findNearDuplicates(faqRef, { threshold: 0.95 });
+    console.log(`  findNearDuplicates faq/${faq.id} (threshold 0.95) ${label}:`);
+    if (dups.length === 0) console.log("    (none)");
+    for (const d of dups) console.log(`    [${d.score.toFixed(4)}] ${d.sourceType}/${d.sourceId}`);
+  };
+  await showDuplicates("before retention");
+
+  // Keyset-paginated export of every stored vector, in one fixed window.
+  const exporter = new RagExporter({ tenantId: TENANT_ID, db });
+  const createdBefore = new Date(Date.now() + 60_000); // ahead of the DB clock: include all rows
+  let cursor: string | undefined;
+  let pages = 0;
+  let rows = 0;
+  let dims = 0;
+  do {
+    const page = await exporter.exportVectors({ createdBefore, pageSize: 25, cursor });
+    pages += 1;
+    rows += page.rows.length;
+    dims = page.rows[0]?.embedding.length ?? dims;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  console.log(`\n  Export: ${rows} rows in ${pages} page(s) of up to 25 (${dims} dims each)`);
+
+  // Retention: delete the scratch rows. The cutoff is in the future, so every scratch row is older.
+  const deleted = await indexer.deleteOlderThan(["scratch"], new Date(Date.now() + 60_000));
+  console.log(`\n  deleteOlderThan(["scratch"]): ${deleted} row(s) deleted`);
+  await showDuplicates("after retention");
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
