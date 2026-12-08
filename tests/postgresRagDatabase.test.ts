@@ -1,10 +1,74 @@
 import { describe, expect, it } from "bun:test";
 import { Bm25Fts } from "../src/adapters/fts/Bm25Fts.js";
-import { PostgresRagDatabase } from "../src/adapters/PostgresRagDatabase.js";
+import {
+  type PostgresRagDatabaseOptions,
+  PostgresRagDatabase as RealPostgresRagDatabase,
+} from "../src/adapters/PostgresRagDatabase.js";
+import type { PgContext } from "../src/adapters/pgContext.js";
+import { buildFilters } from "../src/adapters/sqlHelpers.js";
 import { AttributeFiltersUnsupportedError } from "../src/errors.js";
 import type { FtsContext, FtsStrategy, SqlClient, TransactionProvider } from "../src/interfaces.js";
 import { assertValidFilter } from "../src/metadata/filterSchema.js";
-import type { HybridSearchParams } from "../src/types.js";
+import type { HybridSearchParams, VectorSearchParams } from "../src/types.js";
+
+/**
+ * Swappable fakes for the producer modules owned by other tasks, injected via the internal
+ * delegates option so this file never runs their code and nothing leaks across test files; SUPERLITE_REAL=1 uses the real modules (seam check).
+ * The vector-leg fake reproduces the pre-extraction hybrid vector SQL (chunk_index added).
+ */
+const delegated = {
+  vectorSearch: [] as Array<[PgContext, VectorSearchParams]>,
+};
+const fakeDelegates: PostgresRagDatabaseOptions["delegates"] = {
+  buildHybridVectorLegSql: (p: HybridSearchParams, iterative: boolean) => {
+    const f = buildFilters(p, 5);
+    const sql = iterative
+      ? `
+          WITH candidates AS MATERIALIZED (
+            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
+                   embedding <=> $2::vector AS distance
+            FROM rag_documents
+            WHERE tenant_id = $1
+              ${f.clause}
+            ORDER BY embedding <=> $2::vector
+            LIMIT $4
+          )
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score
+          FROM candidates
+          WHERE 1 - distance >= $3
+          ORDER BY distance + 0
+          LIMIT $4
+        `
+      : `
+          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
+                 1 - (embedding <=> $2::vector) as score
+          FROM rag_documents
+          WHERE tenant_id = $1
+            AND 1 - (embedding <=> $2::vector) >= $3
+            ${f.clause}
+          ORDER BY embedding <=> $2::vector
+          LIMIT $4
+        `;
+    return {
+      sql,
+      params: [p.tenantId, p.embeddingStr, p.vectorMinScore, p.candidateLimit, ...f.params],
+    };
+  },
+  vectorSearch: async (ctx: PgContext, p: VectorSearchParams) => {
+    delegated.vectorSearch.push([ctx, p]);
+    return [];
+  },
+};
+
+/** Injects the fakes through the internal delegates option (no process-wide module mocking). */
+class PostgresRagDatabase extends RealPostgresRagDatabase {
+  constructor(tx: TransactionProvider, options?: PostgresRagDatabaseOptions) {
+    super(tx, {
+      ...options,
+      delegates: process.env.SUPERLITE_REAL === "1" ? undefined : fakeDelegates,
+    });
+  }
+}
 
 /** Strip the new outer-select chunk_index so pre-0.7 byte snapshots still apply to the FTS legs. */
 const legacyShape = (sql: string) =>
@@ -975,4 +1039,47 @@ describe("PostgresRagDatabase keyword leg chunk_index", () => {
       );
     });
   }
+});
+
+describe("PostgresRagDatabase delegation", () => {
+  const ctxOf = (i: number, list: Array<[PgContext, unknown]>) => list[i]?.[0] as PgContext;
+
+  it("test_delegates: vectorSearch passes a PgContext to the pg* modules", async () => {
+    if (process.env.SUPERLITE_REAL === "1") return;
+    const { txProvider } = recordingTx();
+    const db = new PostgresRagDatabase(txProvider, { manageTransaction: false });
+    const vp = { tenantId: "t1" } as unknown as VectorSearchParams;
+    expect(await db.vectorSearch(vp)).toEqual([]);
+    expect(delegated.vectorSearch.at(-1)?.[1]).toBe(vp);
+    for (const [list, i] of [
+      [delegated.vectorSearch, delegated.vectorSearch.length - 1],
+    ] as const) {
+      const ctx = ctxOf(i, list as Array<[PgContext, unknown]>);
+      expect(ctx.txProvider).toBe(txProvider);
+      expect(ctx.manageTransaction).toBe(false);
+      expect(ctx.iterative).toBe(false);
+      expect(ctx.vectorGucs()).toEqual([{ name: "ivfflat.probes", value: "10" }]);
+      expect(typeof ctx.runTuned).toBe("function");
+      expect(() => ctx.checkEmbedding("[1,2]")).not.toThrow();
+    }
+  });
+
+  it("PgContext reflects iterative scan GUCs and the dimension check", () => {
+    if (process.env.SUPERLITE_REAL === "1") return;
+    const { txProvider } = recordingTx();
+    const db = new PostgresRagDatabase(txProvider, {
+      ivfflatIterativeScan: "relaxed_order",
+      embeddingDimensions: 3,
+    });
+    void db.vectorSearch({ tenantId: "t1" } as unknown as VectorSearchParams);
+    const ctx = delegated.vectorSearch.at(-1)?.[0] as PgContext;
+    expect(ctx.iterative).toBe(true);
+    expect(ctx.vectorGucs().map((g) => g.name)).toEqual([
+      "ivfflat.probes",
+      "ivfflat.iterative_scan",
+      "ivfflat.max_probes",
+    ]);
+    expect(() => ctx.checkEmbedding("[1,2]")).toThrow(/dimension/i);
+    expect(() => ctx.checkEmbedding("[1,2,3]")).not.toThrow();
+  });
 });

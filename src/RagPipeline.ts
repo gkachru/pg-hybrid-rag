@@ -30,7 +30,12 @@ import type {
   RagSearchOptions,
   SearchDiagnostics,
   SearchLeg,
+  SimilarToOptions,
+  SourceReference,
+  VectorQueryDeps,
+  VectorSearchOptions,
 } from "./types.js";
+import { searchByVector, similarTo } from "./vectorQueries.js";
 
 const DEFAULTS = {
   topK: 5,
@@ -152,6 +157,25 @@ export class RagPipeline {
         `filterTimeoutMs must be a non-negative number up to 2147483647 (0 disables); got ${this.filterTimeoutMs}`,
       );
     }
+  }
+
+  private vectorDeps(): VectorQueryDeps {
+    return {
+      tenantId: this.tenantId,
+      db: this.db,
+      logger: this.logger,
+      filterLimits: this.filterLimits,
+    };
+  }
+
+  /** Vector-only search with a caller-supplied embedding (no query embedding, no lexical legs). */
+  async searchByVector(vector: number[], options?: VectorSearchOptions): Promise<RagResult[]> {
+    return searchByVector(this.vectorDeps(), vector, options);
+  }
+
+  /** Chunks most similar to an already-indexed chunk/source. */
+  async similarTo(ref: SourceReference, options?: SimilarToOptions): Promise<RagResult[]> {
+    return similarTo(this.vectorDeps(), ref, options);
   }
 
   async search(query: string, options: RagSearchOptions = {}): Promise<RagResult[]> {

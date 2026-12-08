@@ -1316,3 +1316,18 @@ describe("RagPipeline auto-filter", () => {
     expect(a).toEqual(b.results);
   });
 });
+
+describe("RagPipeline vector delegations", () => {
+  it("searchByVector delegates to db.vectorSearch with this tenant", async () => {
+    mockEmbedQuery.mockClear();
+    const vectorSearch = mock(async (_p: unknown) => []);
+    const db = { ...mockDb, vectorSearch } as RagDatabase;
+    const p = new RagPipeline({ tenantId: "tenant-9", db, embedder: mockEmbedder });
+    const out = await p.searchByVector([1, 0], { topK: 2 });
+    expect(out).toEqual([]);
+    expect(vectorSearch).toHaveBeenCalledTimes(1);
+    expect((vectorSearch.mock.calls[0][0] as { tenantId: string }).tenantId).toBe("tenant-9");
+    // No query embedding for a caller-supplied vector.
+    expect(mockEmbedQuery).not.toHaveBeenCalled();
+  });
+});

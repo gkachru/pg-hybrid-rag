@@ -7,9 +7,12 @@ import type {
   TransactionProvider,
 } from "../interfaces.js";
 import { CJK_LANGUAGES } from "../recommend.js";
-import type { HybridSearchParams, RankedCandidate } from "../types.js";
+import type { HybridSearchParams, RankedCandidate, VectorSearchParams } from "../types.js";
 import { TsvectorFts } from "./fts/TsvectorFts.js";
+import type { PgContext } from "./pgContext.js";
+import { vectorSearch as pgVectorSearch } from "./pgVectorSearch.js";
 import { buildFilters, SCORE_TIE_BREAK, toRankedCandidate } from "./sqlHelpers.js";
+import { buildHybridVectorLegSql } from "./vectorSql.js";
 
 const CJK_LANGUAGE_SET = new Set(CJK_LANGUAGES);
 
@@ -85,6 +88,17 @@ export interface PostgresRagDatabaseOptions {
    * Must be a positive integer. Default: unchecked.
    */
   embeddingDimensions?: number;
+  /**
+   * @internal Test seam: replace the producer-module delegates (vector-leg SQL builder, vector
+   * search) without process-wide module mocking. Not part of the public API.
+   */
+  delegates?: Partial<PgDelegates>;
+}
+
+/** @internal */
+export interface PgDelegates {
+  buildHybridVectorLegSql: typeof buildHybridVectorLegSql;
+  vectorSearch: typeof pgVectorSearch;
 }
 
 interface KeywordLegSql {
@@ -197,6 +211,8 @@ export class PostgresRagDatabase implements RagDatabase {
   private manageTransaction: boolean;
   private segmenter?: Segmenter;
   private embeddingDimensions?: number;
+  private pgContext: PgContext;
+  private delegates: PgDelegates;
 
   constructor(txProvider: TransactionProvider, options?: PostgresRagDatabaseOptions) {
     this.txProvider = txProvider;
@@ -224,6 +240,19 @@ export class PostgresRagDatabase implements RagDatabase {
       throw new Error(`embeddingDimensions must be a positive integer (got ${dims})`);
     }
     this.embeddingDimensions = dims;
+    this.delegates = {
+      buildHybridVectorLegSql,
+      vectorSearch: pgVectorSearch,
+      ...options?.delegates,
+    };
+    this.pgContext = {
+      txProvider: this.txProvider,
+      manageTransaction: this.manageTransaction,
+      runTuned: (client, gucs, sql, params) => this.runTuned(client, gucs, sql, params),
+      vectorGucs: () => this.vectorGucs(),
+      iterative: this.ivfflatIterativeScan !== "off",
+      checkEmbedding: (embeddingStr) => this.checkEmbedding(embeddingStr),
+    };
   }
 
   /** Reject an "[a,b,..]" vector literal whose length differs from embeddingDimensions (if set). */
@@ -236,6 +265,19 @@ export class PostgresRagDatabase implements RagDatabase {
         `Embedding dimension mismatch: expected ${this.embeddingDimensions}, got ${actual}`,
       );
     }
+  }
+
+  /** Vector-leg planner GUCs: probes, plus iterative_scan/max_probes when iterative. */
+  private vectorGucs(): Array<{ name: string; value: string }> {
+    const gucs = [{ name: "ivfflat.probes", value: String(this.ivfflatProbes) }];
+    if (this.ivfflatIterativeScan !== "off") {
+      gucs.push({ name: "ivfflat.iterative_scan", value: this.ivfflatIterativeScan });
+      // Without a cap, a filter matching (almost) nothing makes the iterative scan walk the
+      // whole index. Default to 4x the base probes; an explicit ivfflatMaxProbes wins.
+      const maxProbes = this.ivfflatMaxProbes ?? 4 * this.ivfflatProbes;
+      gucs.push({ name: "ivfflat.max_probes", value: String(maxProbes) });
+    }
+    return gucs;
   }
 
   /** True when the configured FTS strategy can apply attribute filters (the other legs always can). */
@@ -277,57 +319,12 @@ export class PostgresRagDatabase implements RagDatabase {
       skip.has("vector")
         ? none
         : this.txProvider.withConnection(async (client) => {
-            const baseParams: unknown[] = [
-              params.tenantId,
-              params.embeddingStr,
-              params.vectorMinScore,
-              params.candidateLimit,
-            ];
-            const f = buildFilters(params, 5);
-            const iterative = this.ivfflatIterativeScan !== "off";
-            // The "off" SQL is the original, unwrapped query. With an iterative scan the floor must sit
-            // OUTSIDE the CTE (a WHERE inside would stop the scan early), and relaxed_order may emit
-            // slightly unordered rows, so re-sort outside; `+ 0` is needed on Postgres 17+ so the
-            // planner can't push the sort back into the index scan.
-            const sql = iterative
-              ? `
-          WITH candidates AS MATERIALIZED (
-            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
-                   embedding <=> $2::vector AS distance
-            FROM rag_documents
-            WHERE tenant_id = $1
-              ${f.clause}
-            ORDER BY embedding <=> $2::vector
-            LIMIT $4
-          )
-          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score
-          FROM candidates
-          WHERE 1 - distance >= $3
-          ORDER BY distance + 0
-          LIMIT $4
-        `
-              : `
-          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
-                 1 - (embedding <=> $2::vector) as score
-          FROM rag_documents
-          WHERE tenant_id = $1
-            AND 1 - (embedding <=> $2::vector) >= $3
-            ${f.clause}
-          ORDER BY embedding <=> $2::vector
-          LIMIT $4
-        `;
-            const gucs = [{ name: "ivfflat.probes", value: String(this.ivfflatProbes) }];
-            if (iterative) {
-              gucs.push({ name: "ivfflat.iterative_scan", value: this.ivfflatIterativeScan });
-              // Without a cap, a filter matching (almost) nothing makes the iterative scan walk the
-              // whole index. Default to 4x the base probes; an explicit ivfflatMaxProbes wins.
-              const maxProbes = this.ivfflatMaxProbes ?? 4 * this.ivfflatProbes;
-              gucs.push({ name: "ivfflat.max_probes", value: String(maxProbes) });
-            }
-            // Probe more than the IVFFlat default of 1 cell for usable recall. SET LOCAL can't take
-            // a bind param, so use set_config(..., is_local => true) — same transaction-local scope.
-            // No-op for the migration-010 vchordrq index, which ignores ivfflat.* GUCs.
-            const rows = await this.runTuned(client, gucs, sql, [...baseParams, ...f.params]);
+            // SQL (plain or iterative MATERIALIZED form) comes from buildHybridVectorLegSql. Probe
+            // more than the IVFFlat default of 1 cell for usable recall: SET LOCAL can't take a bind
+            // param, so GUCs go through set_config(..., is_local => true) in runTuned. No-op for the
+            // migration-010 vchordrq index, which ignores ivfflat.* GUCs.
+            const leg = this.delegates.buildHybridVectorLegSql(params, this.pgContext.iterative);
+            const rows = await this.runTuned(client, this.vectorGucs(), leg.sql, leg.params);
             return rows.map(toRankedCandidate);
           }),
 
@@ -582,6 +579,11 @@ export class PostgresRagDatabase implements RagDatabase {
   private checkChunkEmbeddings(chunks: Array<{ embedding: number[] }>): void {
     if (this.embeddingDimensions === undefined) return;
     for (const c of chunks) this.checkEmbedding(`[${c.embedding.join(",")}]`);
+  }
+
+  /** Vector-only / reference search (delegates to pgVectorSearch). */
+  vectorSearch(p: VectorSearchParams): Promise<RankedCandidate[]> {
+    return this.delegates.vectorSearch(this.pgContext, p);
   }
 
   async deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<void> {
