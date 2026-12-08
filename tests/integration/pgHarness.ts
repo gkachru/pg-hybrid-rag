@@ -162,8 +162,8 @@ export interface PlanNode {
  *  - `enable_seqscan = off`: penalizes sequential scans (the small-table planner trap — on a tiny
  *    table a Seq Scan is otherwise cheapest, masking whether an index is even usable).
  *  - `hideIndexes` DROP (rolled back): seqscan-off alone is not enough — the planner can still satisfy
- *    the `tenant_id` filter via the general btrees (idx_rag_tenant / idx_rag_source) plus a Sort,
- *    sidestepping the leg's vector/GIN/BM25 index. Dropping those btrees for the duration of the
+ *    the `tenant_id` filter via the general btrees (idx_rag_tenant / idx_rag_source /
+ *    idx_rag_source_created) plus a Sort, sidestepping the leg's vector/GIN/BM25 index. Dropping those btrees for the duration of the
  *    EXPLAIN removes that escape hatch, so the planner must use the specialized index — or, if the
  *    query shape can't (e.g. a reverted `<%` operator), fall back to a penalized Seq Scan that
  *    `seqScannedRelations` catches. The DROPs are transactional and the final ROLLBACK restores them.

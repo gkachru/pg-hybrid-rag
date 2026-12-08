@@ -7,9 +7,15 @@ import type {
   TransactionProvider,
 } from "../interfaces.js";
 import { CJK_LANGUAGES } from "../recommend.js";
-import type { HybridSearchParams, RankedCandidate, VectorSearchParams } from "../types.js";
+import type {
+  DeleteOlderThanParams,
+  HybridSearchParams,
+  RankedCandidate,
+  VectorSearchParams,
+} from "../types.js";
 import { TsvectorFts } from "./fts/TsvectorFts.js";
 import type { PgContext } from "./pgContext.js";
+import { deleteOlderThan as pgDeleteOlderThan } from "./pgRetention.js";
 import { vectorSearch as pgVectorSearch } from "./pgVectorSearch.js";
 import { buildFilters, SCORE_TIE_BREAK, toRankedCandidate } from "./sqlHelpers.js";
 import { buildHybridVectorLegSql } from "./vectorSql.js";
@@ -90,7 +96,7 @@ export interface PostgresRagDatabaseOptions {
   embeddingDimensions?: number;
   /**
    * @internal Test seam: replace the producer-module delegates (vector-leg SQL builder, vector
-   * search) without process-wide module mocking. Not part of the public API.
+   * search, retention) without process-wide module mocking. Not part of the public API.
    */
   delegates?: Partial<PgDelegates>;
 }
@@ -99,6 +105,7 @@ export interface PostgresRagDatabaseOptions {
 export interface PgDelegates {
   buildHybridVectorLegSql: typeof buildHybridVectorLegSql;
   vectorSearch: typeof pgVectorSearch;
+  deleteOlderThan: typeof pgDeleteOlderThan;
 }
 
 interface KeywordLegSql {
@@ -243,6 +250,7 @@ export class PostgresRagDatabase implements RagDatabase {
     this.delegates = {
       buildHybridVectorLegSql,
       vectorSearch: pgVectorSearch,
+      deleteOlderThan: pgDeleteOlderThan,
       ...options?.delegates,
     };
     this.pgContext = {
@@ -584,6 +592,11 @@ export class PostgresRagDatabase implements RagDatabase {
   /** Vector-only / reference search (delegates to pgVectorSearch). */
   vectorSearch(p: VectorSearchParams): Promise<RankedCandidate[]> {
     return this.delegates.vectorSearch(this.pgContext, p);
+  }
+
+  /** Batched delete of old rows for the given source types (delegates to pgRetention). */
+  deleteOlderThan(p: DeleteOlderThanParams): Promise<number> {
+    return this.delegates.deleteOlderThan(this.pgContext, p);
   }
 
   async deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<void> {

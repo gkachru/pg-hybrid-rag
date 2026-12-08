@@ -1,0 +1,13 @@
+-- Composite index for the keyset export path (RagExporter / exportVectors).
+-- Export walks one tenant's rows, usually for a single source_type, in (created_at, id) order
+-- with the keyset predicate (created_at, id) > ($a, $b). With (tenant_id, source_type) as the
+-- equality prefix, this btree serves both the range filter and the ORDER BY without a sort.
+-- idx_rag_source (migration 016) cannot: it ends in source_id, not created_at.
+--
+-- NOTE: for large existing deployments, build this CONCURRENTLY out-of-band BEFORE running the
+-- migration (CREATE INDEX CONCURRENTLY cannot run inside the migration's transaction); the
+-- IF NOT EXISTS below then no-ops. A failed CONCURRENTLY build leaves an INVALID index that
+-- IF NOT EXISTS would silently accept, so verify it first:
+--   SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_rag_source_created'::regclass;
+-- If it returns false, DROP INDEX idx_rag_source_created and rebuild.
+CREATE INDEX IF NOT EXISTS idx_rag_source_created ON rag_documents (tenant_id, source_type, created_at, id);

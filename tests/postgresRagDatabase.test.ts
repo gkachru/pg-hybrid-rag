@@ -9,7 +9,11 @@ import { buildFilters } from "../src/adapters/sqlHelpers.js";
 import { AttributeFiltersUnsupportedError } from "../src/errors.js";
 import type { FtsContext, FtsStrategy, SqlClient, TransactionProvider } from "../src/interfaces.js";
 import { assertValidFilter } from "../src/metadata/filterSchema.js";
-import type { HybridSearchParams, VectorSearchParams } from "../src/types.js";
+import type {
+  DeleteOlderThanParams,
+  HybridSearchParams,
+  VectorSearchParams,
+} from "../src/types.js";
 
 /**
  * Swappable fakes for the producer modules owned by other tasks, injected via the internal
@@ -18,6 +22,7 @@ import type { HybridSearchParams, VectorSearchParams } from "../src/types.js";
  */
 const delegated = {
   vectorSearch: [] as Array<[PgContext, VectorSearchParams]>,
+  deleteOlderThan: [] as Array<[PgContext, DeleteOlderThanParams]>,
 };
 const fakeDelegates: PostgresRagDatabaseOptions["delegates"] = {
   buildHybridVectorLegSql: (p: HybridSearchParams, iterative: boolean) => {
@@ -57,6 +62,10 @@ const fakeDelegates: PostgresRagDatabaseOptions["delegates"] = {
   vectorSearch: async (ctx: PgContext, p: VectorSearchParams) => {
     delegated.vectorSearch.push([ctx, p]);
     return [];
+  },
+  deleteOlderThan: async (ctx: PgContext, p: DeleteOlderThanParams) => {
+    delegated.deleteOlderThan.push([ctx, p]);
+    return 7;
   },
 };
 
@@ -1044,15 +1053,24 @@ describe("PostgresRagDatabase keyword leg chunk_index", () => {
 describe("PostgresRagDatabase delegation", () => {
   const ctxOf = (i: number, list: Array<[PgContext, unknown]>) => list[i]?.[0] as PgContext;
 
-  it("test_delegates: vectorSearch passes a PgContext to the pg* modules", async () => {
+  it("test_delegates: the two methods pass a PgContext to the pg* modules", async () => {
     if (process.env.SUPERLITE_REAL === "1") return;
     const { txProvider } = recordingTx();
     const db = new PostgresRagDatabase(txProvider, { manageTransaction: false });
     const vp = { tenantId: "t1" } as unknown as VectorSearchParams;
+    const dp: DeleteOlderThanParams = {
+      tenantId: "t1",
+      sourceTypes: ["faq"],
+      olderThan: new Date(0),
+      batchSize: 5,
+    };
     expect(await db.vectorSearch(vp)).toEqual([]);
+    expect(await db.deleteOlderThan(dp)).toBe(7);
     expect(delegated.vectorSearch.at(-1)?.[1]).toBe(vp);
+    expect(delegated.deleteOlderThan.at(-1)?.[1]).toBe(dp);
     for (const [list, i] of [
       [delegated.vectorSearch, delegated.vectorSearch.length - 1],
+      [delegated.deleteOlderThan, delegated.deleteOlderThan.length - 1],
     ] as const) {
       const ctx = ctxOf(i, list as Array<[PgContext, unknown]>);
       expect(ctx.txProvider).toBe(txProvider);
@@ -1071,8 +1089,13 @@ describe("PostgresRagDatabase delegation", () => {
       ivfflatIterativeScan: "relaxed_order",
       embeddingDimensions: 3,
     });
-    void db.vectorSearch({ tenantId: "t1" } as unknown as VectorSearchParams);
-    const ctx = delegated.vectorSearch.at(-1)?.[0] as PgContext;
+    void db.deleteOlderThan({
+      tenantId: "t1",
+      sourceTypes: [],
+      olderThan: new Date(0),
+      batchSize: 1,
+    });
+    const ctx = delegated.deleteOlderThan.at(-1)?.[0] as PgContext;
     expect(ctx.iterative).toBe(true);
     expect(ctx.vectorGucs().map((g) => g.name)).toEqual([
       "ivfflat.probes",

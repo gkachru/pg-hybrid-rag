@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SqlClient, TransactionProvider } from "../src/interfaces.js";
@@ -199,6 +199,23 @@ describe("ragMigrate", () => {
     const rls = createMockClient();
     await ragMigrate(rls.client, { sqlDir, rls: true });
     expect(rls.appliedMigrations).toContain("022_rls_empty_tenant.sql");
+  });
+
+  it("test_migration_023_listed: applies the created_at export index (023) ungated", async () => {
+    const plain = createMockClient();
+    await ragMigrate(plain.client, { sqlDir });
+    expect(plain.appliedMigrations).toContain("023_created_at_index.sql");
+    expect(plain.appliedMigrations.indexOf("023_created_at_index.sql")).toBeGreaterThan(
+      plain.appliedMigrations.indexOf("020_stop_words_unique.sql"),
+    );
+    const body = readFileSync(join(sqlDir, "023_created_at_index.sql"), "utf-8");
+    expect(body).toContain(
+      "CREATE INDEX IF NOT EXISTS idx_rag_source_created ON rag_documents (tenant_id, source_type, created_at, id);",
+    );
+    expect(body).toContain("CONCURRENTLY");
+    expect(body).toContain(
+      "SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_rag_source_created'::regclass;",
+    );
   });
 
   it("applies the Arabic FTS migration (014) by default", async () => {

@@ -1,3 +1,4 @@
+import { CapabilityUnsupportedError } from "./errors.js";
 import type {
   EmbeddingProvider,
   Normalizer,
@@ -7,6 +8,9 @@ import type {
 } from "./interfaces.js";
 import { normalizeAttributes, serializeAttributes } from "./metadata/attributes.js";
 import type { AttributeInput, AttributeLimits, Chunk } from "./types.js";
+
+const DEFAULT_RETENTION_BATCH_SIZE = 5000;
+const MAX_RETENTION_BATCH_SIZE = 50000;
 
 const noopLogger: RagLogger = {
   info: () => {},
@@ -150,6 +154,42 @@ export class RagIndexer {
     );
 
     return chunks.length;
+  }
+
+  /**
+   * Delete this tenant's chunks of the given source types created before `olderThan`, in batches
+   * (default 5000 rows, valid 1-50000). Returns the total number of rows deleted.
+   */
+  async deleteOlderThan(
+    sourceTypes: string[],
+    olderThan: Date,
+    options: { batchSize?: number } = {},
+  ): Promise<number> {
+    const deleteOlderThan = this.db.deleteOlderThan?.bind(this.db);
+    if (!deleteOlderThan) throw new CapabilityUnsupportedError("deleteOlderThan");
+    if (!Array.isArray(sourceTypes) || sourceTypes.length === 0) {
+      throw new Error("sourceTypes must be a non-empty array");
+    }
+    if (!(olderThan instanceof Date) || Number.isNaN(olderThan.getTime())) {
+      throw new Error("olderThan must be a valid Date");
+    }
+    const batchSize = options.batchSize ?? DEFAULT_RETENTION_BATCH_SIZE;
+    if (!(Number.isInteger(batchSize) && batchSize >= 1 && batchSize <= MAX_RETENTION_BATCH_SIZE)) {
+      throw new Error(
+        `batchSize must be an integer between 1 and ${MAX_RETENTION_BATCH_SIZE} (got ${batchSize})`,
+      );
+    }
+    const deleted = await deleteOlderThan({
+      tenantId: this.tenantId,
+      sourceTypes,
+      olderThan,
+      batchSize,
+    });
+    this.logger.info(
+      { tenantId: this.tenantId, sourceTypes, olderThan: olderThan.toISOString(), deleted },
+      "Old documents deleted",
+    );
+    return deleted;
   }
 
   /**

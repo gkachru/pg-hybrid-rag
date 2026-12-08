@@ -122,7 +122,12 @@ function noSeqScan(inner: TransactionProvider): TransactionProvider {
 }
 
 /** Indexes that give the planner an EXACT path for a filtered leg (attribute GIN, tenant btrees). */
-const EXACT_PATH_INDEXES = ["idx_rag_attributes", "idx_rag_tenant", "idx_rag_source"];
+const EXACT_PATH_INDEXES = [
+  "idx_rag_attributes",
+  "idx_rag_tenant",
+  "idx_rag_source",
+  "idx_rag_source_created",
+];
 
 async function dropExactPaths(testDb: TestDb): Promise<void> {
   for (const idx of EXACT_PATH_INDEXES) {

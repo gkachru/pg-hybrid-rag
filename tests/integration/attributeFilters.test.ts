@@ -737,7 +737,12 @@ describe.skipIf(!RUN_INTEGRATION)("attribute filters — index use with a filter
   // so the planner would otherwise legitimately prefer idx_rag_attributes + Sort and sidestep the
   // leg's own index. Hiding it asks the real question: does the filtered leg STILL reach its
   // vector/GIN/BM25 index when the planner has to?
-  const TENANT_BTREES = ["idx_rag_tenant", "idx_rag_source", "idx_rag_attributes"];
+  const TENANT_BTREES = [
+    "idx_rag_tenant",
+    "idx_rag_source",
+    "idx_rag_source_created",
+    "idx_rag_attributes",
+  ];
   const FILTER: FilterExpression = { key: "region", op: "equals", value: "EU", ns: "kx" };
   let testDb: TestDb;
 

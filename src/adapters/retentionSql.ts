@@ -1,0 +1,34 @@
+import type { DeleteOlderThanParams } from "../types.js";
+
+/**
+ * One retention batch: delete up to `batchSize` of the oldest rows older than `olderThan` for the
+ * given source types, tenant-scoped. `RETURNING id` lets the caller count deleted rows.
+ * $1 tenant, $2 comma-joined source types, $3 cutoff (ISO), $4 batch size.
+ */
+export function buildDeleteBatchSql(p: DeleteOlderThanParams): { sql: string; params: unknown[] } {
+  for (const t of p.sourceTypes) {
+    if (t.includes(",")) {
+      throw new Error(
+        `sourceTypes values must not contain a comma (got ${JSON.stringify(t)}); ` +
+          "the string_to_array() binding splits on commas.",
+      );
+    }
+  }
+  const sql = `
+    DELETE FROM rag_documents
+    WHERE id IN (
+      SELECT id FROM rag_documents
+      WHERE tenant_id = $1
+        AND source_type = ANY(string_to_array($2::text, ','))
+        AND created_at < $3::timestamptz
+      ORDER BY created_at, id
+      LIMIT $4
+    )
+    AND tenant_id = $1
+    RETURNING id
+  `;
+  return {
+    sql,
+    params: [p.tenantId, p.sourceTypes.join(","), p.olderThan.toISOString(), p.batchSize],
+  };
+}
