@@ -1,6 +1,6 @@
 # RagPipeline
 
-`RagPipeline` runs a hybrid search for one tenant: it prepares the query, embeds it, runs the three search legs through a [`RagDatabase`](/reference/interfaces), fuses the results, and optionally reranks them. This page covers the constructor, `search()`, `searchWithDiagnostics()`, every search option, the processing order, and what throws.
+`RagPipeline` runs a hybrid search for one tenant: it prepares the query, embeds it, runs the three search legs through a [`RagDatabase`](/reference/interfaces), fuses the results, and optionally reranks them. This page covers the constructor, `search()`, `searchWithDiagnostics()`, `searchByVector()`, `similarTo()`, `findNearDuplicates()`, every search option, the processing order, and what throws.
 
 ```ts
 import {
@@ -118,15 +118,16 @@ Vector-only search with a caller-supplied embedding. It does not embed anything 
 
 | Option (`VectorSearchOptions`) | Type | Default | Description |
 |---|---|---|---|
-| `topK` | `number` | `5` | Maximum results. Positive integer. |
-| `vectorMinScore` | `number` | `0` | Minimum cosine similarity. Unlike hybrid `search`, the default is `0`, not `0.8`. |
+| `topK` | `number` | `5` | Maximum results. Integer from 1 to 1000. |
+| `vectorMinScore` | `number` | `0` | Minimum cosine similarity, from -1 to 1. Unlike hybrid `search`, the default is `0`, not `0.8`. |
 | `sourceTypes`, `sourceIds`, `languages` | `string[]` | none | Scope filters. Values must not contain a comma. |
 | `filter` | `FilterExpression` | none | Attribute filter, validated against `filterLimits` before any SQL. |
 
 Throws:
 
 - `CapabilityUnsupportedError` when `db.vectorSearch` is not implemented.
-- `Error` when `vector` is empty or holds a non-finite number, or `topK` is not a positive integer.
+- `Error` when `vector` is empty or holds a non-finite number, `topK` is not an integer from 1 to 1000, or `vectorMinScore` is not a finite number from -1 to 1.
+- `AttributeFiltersUnsupportedError` when `filter` is set and `db.supportsVectorAttributeFilters` is not `true`.
 - `FilterValidationError` when `filter` is invalid.
 - With `PostgresRagDatabase`, an error when the vector length does not match `embeddingDimensions` (if set).
 
@@ -148,11 +149,11 @@ Nearest neighbors of an already-indexed source or chunk, using its stored embedd
 |---|---|---|
 | `sourceType`, `sourceId` | `string` | The reference source. |
 | `chunkIndex` | `string` | Use this chunk only. |
-| `reference` | `"all" \| "mean" \| "first"` | Default `"all"`. `"all"` searches with every chunk of the source and keeps each hit's best score; `"mean"` searches with the average of the source's embeddings; `"first"` uses chunk `"0"`. |
+| `reference` | `"all" \| "mean" \| "first"` | Default `"all"`. `"all"` searches with each chunk of the source (at most the first 20, in chunk-index order) and keeps each hit's best score; `"mean"` searches with the average of the source's embeddings; `"first"` uses chunk `"0"`. |
 
-`excludeSelf` is `true` or `"source"` (default) to omit chunks of the reference source, `"chunk"` to omit only the reference chunk, `false` to keep them.
+`excludeSelf` is `true` or `"source"` (default) to omit chunks of the reference source, `"chunk"` to omit only the reference chunks used as the query (the one chunk when `chunkIndex` is set or `reference` is `"first"`, otherwise all chunks of the source), `false` to keep them. Any other value throws `Error`. Rows of the same source type with no `sourceId` are never treated as part of the reference source.
 
-Cost: `"all"` runs one nearest-neighbor lookup per chunk of the reference source, so its cost grows with the number of chunks. For long sources, `"mean"` or `"first"` is cheaper.
+Cost: `"all"` runs one nearest-neighbor lookup per reference chunk, so its cost grows with the number of chunks up to a cap of 20. A source with more than 20 chunks is searched by its first 20 only; later chunks do not contribute matches. For long sources, `"mean"` covers every chunk in one lookup, and `"first"` is cheapest.
 
 Throws the same errors as `searchByVector` (except vector validation), and `ReferenceNotFoundError` when the reference source or chunk has no rows for the tenant.
 
@@ -179,7 +180,7 @@ Finds sources whose best chunk scores at or above `threshold` against the refere
 | `sourceTypes` | `string[]` | none | Restrict candidates. |
 | `filter` | `FilterExpression` | none | Attribute filter. |
 
-The method fetches up to `limit * 5` chunks (capped at 1000) and groups them by source, so when many chunks of one source match, fewer than `limit` entries can come back even though more qualifying sources exist. Source references are searched with `reference: "all"` (the `reference` field of `ref` is overridden), so the `"all"` cost note above applies. Throws `CapabilityUnsupportedError`, `ReferenceNotFoundError`, or `Error` for an invalid `threshold` or `limit`.
+The method fetches up to `limit * 5` chunks (capped at 1000) and groups them by source, so when many chunks of one source match, fewer than `limit` entries can come back even though more qualifying sources exist. Source references are searched with `reference: "all"` (the `reference` field of `ref` is overridden), so the `"all"` cost note and 20-chunk cap above apply. A `chunkIndex` on `ref` is kept. Throws what `searchByVector` throws, plus `ReferenceNotFoundError`, and `Error` for an invalid `threshold` or `limit`.
 
 ```ts
 const duplicates = await pipeline.findNearDuplicates(
@@ -237,7 +238,7 @@ The fusion functions are also exported as `applyRRF` and `applyLinearFusion`; se
 | `rerankerMinRelativeScore` | `number` | `0.01` | Drop reranked results scoring below this fraction of the top reranked score. Skipped when the top score is not positive. `0` disables it. |
 | `rerankerMinAbsoluteScore` | `number` | `0` | Drop reranked results scoring below this value, in the reranker's own units. `0` (or any value not above 0) disables it. |
 
-Per-leg stats and reranking: rerankers usually return new objects, which drop `legScores` and `legRanks`. After the reranker returns, the pipeline copies both fields back from the fused candidate with the same `sourceType`, `sourceId` and `chunkIndex`. Limits: a result without a `chunkIndex`, or one whose key matches no fused candidate (for example a reranker that rewrites `sourceId` or `chunkIndex`), gets nothing back; a field the reranker already set is kept. The restored values describe the fusion step, not the reranker: `score` is the reranker's.
+Per-leg stats and reranking: rerankers usually return new objects, which drop `legScores` and `legRanks`. After the reranker returns, the pipeline copies both fields back from the fused candidate with the same `sourceType`, `sourceId` and `chunkIndex`. Limits: a result without a `chunkIndex`, a result whose key is shared by several fused rows (for example rows with no `sourceId` and the same `chunkIndex`), or one whose key matches no fused candidate (for example a reranker that rewrites `sourceId` or `chunkIndex`), gets nothing back; a field the reranker already set is kept. The restored values describe the fusion step, not the reranker: `score` is the reranker's.
 
 The reranker is called as `reranker.rerank(naturalQuery, candidates, topK)`. The pipeline drops results that do not clear both active floors, sorts the rest by reranker score descending, and keeps the first `topK`, so it returns at most `topK` results even when the reranker returns more.
 
@@ -283,9 +284,9 @@ Stop words, synonyms, the config normalizer and the segmenter never touch the em
 | | `autoFilter` is set without both `filterModel` and `metadataCatalog` | `Error` starting `autoFilter requires both` |
 | | The stop-word or synonym provider rejects | The provider's error |
 | | The embedder rejects | The embedder's error, for example `EmbeddingApiError` |
+| | The database rejects | The database's error. `PostgresRagDatabase` throws an `AggregateError` when any leg fails, including a comma in a `sourceTypes`, `sourceIds` or `languages` value. |
 | `searchByVector`, `similarTo`, `findNearDuplicates` | `db.vectorSearch` is not implemented | `CapabilityUnsupportedError` |
 | `similarTo`, `findNearDuplicates` | The reference source or chunk does not exist for the tenant | `ReferenceNotFoundError` |
-| | The database rejects | The database's error. `PostgresRagDatabase` throws an `AggregateError` when any leg fails, including a comma in a `sourceTypes`, `sourceIds` or `languages` value. |
 
 These failures do not throw:
 

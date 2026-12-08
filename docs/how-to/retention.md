@@ -1,4 +1,4 @@
-# Delete old documents
+# Delete old data with retention
 
 This guide covers deleting a tenant's chunks by age and source type with `RagIndexer.deleteOlderThan()`, for example to enforce a retention period on news or ticket content.
 
@@ -33,7 +33,7 @@ The call deletes only this tenant's rows whose `source_type` is in the list and 
 
 ### 2. Tune the batch size
 
-Rows are deleted in batches, oldest first. Each batch runs in its own transaction, which keeps locks and WAL volume bounded on a large backlog. The default is 5000 rows; the valid range is 1 to 50000, and a value outside it throws.
+Rows are deleted in batches, in no guaranteed order; the call keeps going until every matching row older than the cutoff is gone. Each batch runs in its own transaction, which keeps locks and WAL volume bounded on a large backlog. The default is 5000 rows; the valid range is 1 to 50000, and a value outside it throws.
 
 ```ts
 import type { RagIndexer } from "pg-hybrid-rag";
@@ -50,7 +50,7 @@ Use a smaller batch if concurrent writers wait on the deletes. The call returns 
 ## Notes
 
 - The tenant comes from the indexer, so one call never touches another tenant. With RLS enabled, the connection must set `app.current_tenant_id` as for any other query. See [Isolate tenants with RLS](/how-to/multi-tenancy-rls).
-- Batches already committed stay deleted if a later batch fails. Run the call again to continue.
+- Batches already committed stay deleted if a later batch fails. The call then throws `RetentionIncompleteError`, whose `deleted` field is the number of rows already removed; if the first batch fails, the original database error is thrown instead. Run the call again to continue.
 - The cutoff is exclusive: a row created exactly at `cutoff` is kept.
 - Source types must not contain a comma.
 - Deletes are permanent. Check the cutoff and source types before running against production.

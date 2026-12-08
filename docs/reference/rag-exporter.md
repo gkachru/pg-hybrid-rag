@@ -41,7 +41,7 @@ exportVectors(options: ExportVectorsOptions): Promise<ExportPage>
 |---|---|---|---|
 | `createdBefore` | `Date` | required | Exclusive upper bound on `created_at`. Must be a valid `Date`. |
 | `createdAfter` | `Date` | none | Inclusive lower bound on `created_at`. Must be a valid `Date` earlier than `createdBefore`. |
-| `sourceTypes` | `string[]` | all | Restrict the export to these source types. Values must not contain a comma. |
+| `sourceTypes` | `string[]` | all | Restrict the export to these source types. Values must not contain a comma. An empty array means all types, the same as omitting it. |
 | `pageSize` | `number` | `1000` | Rows per page: an integer from 1 to 10000. |
 | `cursor` | `string` | none | The `nextCursor` of the previous page. Omit it for the first page. |
 
@@ -58,7 +58,7 @@ Each row has `id`, `sourceType`, `sourceId` (`string | null`), `chunkIndex` (tex
 
 Paging is keyset-based on `(created_at, id)`, not offset-based, so each page costs the same regardless of depth and concurrent writes do not shift rows between pages. The exporter requests `pageSize + 1` rows; the extra row only tells it whether another page exists and is not returned.
 
-`createdAt` is a JavaScript `Date`, which holds milliseconds. PostgreSQL stores microseconds, so several rows can share one `Date` while differing in the database. The cursor therefore carries the database's own text form of the timestamp (`createdAtText`, not part of the returned rows), which keeps pages exact. Do not build cursors yourself.
+`createdAt` is a JavaScript `Date`, which holds milliseconds. PostgreSQL stores microseconds, so several rows can share one `Date` while differing in the database. The cursor therefore carries the database's own text form of the timestamp, a UTC ISO-8601 string with microseconds (`createdAtText`, not part of the returned rows), which keeps pages exact. Do not build cursors yourself.
 
 ### Cursors
 
@@ -72,7 +72,7 @@ A cursor is an opaque string tied to the export window that issued it: the `crea
 | `createdAfter` is not a valid `Date`, or is not earlier than `createdBefore` | `Error` |
 | `pageSize` is not an integer from 1 to 10000 | `Error` |
 | `db` does not implement `exportVectors()` | `CapabilityUnsupportedError` |
-| The cursor is empty, malformed, of an unsupported version, or from another window | `InvalidCursorError` |
+| The cursor is malformed, longer than 2048 characters, of an unsupported version, or from another window. An empty string counts as no cursor | `InvalidCursorError` |
 | A `sourceTypes` value contains a comma | `Error` from the SQL builder |
 | The database rejects the query | The database error |
 
@@ -80,4 +80,4 @@ See [Errors](/reference/errors) for the error classes, and [Export vectors](/how
 
 ## Database requirements
 
-The export query filters on `tenant_id`, optionally `source_type`, and orders by `(created_at, id)`. Migration 023 adds the index `idx_rag_source_created (tenant_id, source_type, created_at, id)` that serves it without a sort. See [ragMigrate and migrations](/reference/migrations).
+The export query filters on `tenant_id`, optionally `source_type`, and orders by `(created_at, id)`. Migration 023 adds `idx_rag_source_created (tenant_id, source_type, created_at, id)`, which serves an export with `sourceTypes` (one ordered scan per type, merged). Migration 024 adds `idx_rag_tenant_created (tenant_id, created_at, id)`, which serves an export without `sourceTypes`. Embeddings are read only for the rows of the returned page. See [ragMigrate and migrations](/reference/migrations).

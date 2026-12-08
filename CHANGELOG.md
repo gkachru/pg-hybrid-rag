@@ -16,17 +16,26 @@
   by `PostgresRagDatabase`.
 - `RagResult.chunkIndex`, `RagResult.legScores` and `RagResult.legRanks` (per-leg raw scores and
   1-based ranks for the `vector`, `keyword` and `fts` legs), returned by RRF and linear fusion.
-- New errors: `CapabilityUnsupportedError`, `ReferenceNotFoundError`, `InvalidCursorError`.
-- Migration 023: index on `(tenant_id, source_type, created_at, id)` for the export path.
+- New errors: `CapabilityUnsupportedError`, `ReferenceNotFoundError`, `InvalidCursorError`,
+  `RetentionIncompleteError` (a batched delete failed after earlier batches committed; carries
+  `deleted`).
+- Optional `RagDatabase.supportsVectorAttributeFilters`. The vector-only queries reject a `filter`
+  with `AttributeFiltersUnsupportedError` unless the adapter sets it, so a custom adapter that
+  ignores `VectorSearchParams.attributeFilter` fails closed. `PostgresRagDatabase` sets it.
+- `PostgresRagDatabase` option `embeddingDimensions`: when set, a vector of another length is
+  rejected with `Embedding dimension mismatch: expected <n>, got <m>` before any SQL runs, on
+  search, `vectorSearch` and insert. It must be a positive integer.
+- Migration 023: index on `(tenant_id, source_type, created_at, id)` for the export path and
+  `deleteOlderThan`.
+- Migration 024: index `idx_rag_tenant_created` on `(tenant_id, created_at, id)` for an export
+  with no `sourceTypes`. It adds one more B-tree to maintain on every insert and delete.
 
 ### Behavior notes
 
-- `DEFAULT_FILTER_SYSTEM_PROMPT` now tells the model to capture every constraint (and add none),
-  to combine them with `and`, to express exclusions with `not`, and shows four worked examples.
-  In a small hand-graded check (23 product queries, `qwen/qwen3.5-9b` in LM Studio, temperature
-  0), correct filters went from 12 to 21: the old prompt dropped all but one condition and
-  ignored "not" / "except". Generated filters change for the same query; pass `systemPrompt`
-  to keep the old instructions.
+- The default filter-model system prompt now tells the model to capture every constraint (and add
+  none), to combine them with `and`, to express exclusions with `not`, and shows four worked
+  examples. Generated filters change for the same query; pass `systemPrompt` to keep the old
+  instructions.
 - `legScores`, `legRanks` and `chunkIndex` are set on every hybrid result, so exact-equality
   assertions on `RagResult` objects need updating. `legScores` are the raw per-leg scores, not
   normalized; scales differ between legs. They are not set by `searchByVector` or `similarTo`.
@@ -36,16 +45,29 @@
 - `index()` with `embeddings` does not call the embedder. The vectors must match the chunk count,
   be finite and share one length.
 - `searchByVector` and `similarTo` default `vectorMinScore` to `0`, unlike hybrid `search`
-  (`0.8`).
-- `similarTo` with `reference: "all"` (the default) runs one lookup per chunk of the reference
-  source; `"mean"` and `"first"` are cheaper for long sources.
-- Migration 023 is a plain `CREATE INDEX`, which blocks writes to `rag_documents` while it builds.
-  On large tables, build `idx_rag_source_created` with `CREATE INDEX CONCURRENTLY` first, as
-  described in the header of `sql/023_created_at_index.sql`, and check the index is valid.
+  (`0.8`). They accept `topK` from 1 to 1000 and `vectorMinScore` from -1 to 1; other values,
+  and an unknown `excludeSelf`, throw.
+- `similarTo` excluding its own source keeps rows of the same source type whose `source_id` is
+  NULL. With `PostgresRagDatabase`, a non-UUID `sourceId` throws `ReferenceNotFoundError`.
+- `similarTo` with `reference: "all"` (the default) runs one lookup per reference chunk, for at
+  most the first 20 chunks in chunk-index order. A longer source is searched by those 20 only;
+  `"mean"` covers every chunk in one lookup. `findNearDuplicates` uses `"all"`, so the same cap
+  applies.
+- Migrations 023 and 024 are plain `CREATE INDEX`, which blocks writes to `rag_documents` while
+  they build. On large tables, build `idx_rag_source_created` and `idx_rag_tenant_created` with
+  `CREATE INDEX CONCURRENTLY` first, as described in the headers of `sql/023_created_at_index.sql`
+  and `sql/024_tenant_created_index.sql`, and check each index is valid.
+- Export picks each page from an ordered index scan per source type (or over the whole tenant
+  when no type is given) and reads embeddings only for the rows returned.
+- `deleteOlderThan` deletes batches in no guaranteed order; every matching row older than the
+  cutoff is still deleted.
 - A `RagExporter` cursor is tied to its window (`sourceTypes`, `createdAfter`, `createdBefore`).
-  Using it with a different window throws `InvalidCursorError`. Default page size 1000, maximum
-  10000; out-of-range values throw.
+  Using it with a different window throws `InvalidCursorError`, as does a tampered or oversized
+  token. The keyset timestamp is UTC ISO-8601, so cursors work across pooled connections with
+  different `DateStyle` / `TimeZone` settings. Default page size 1000, maximum 10000;
+  out-of-range values throw.
 - `deleteOlderThan` default `batchSize` is 5000, maximum 50000; out-of-range values throw.
+  `PostgresRagDatabase.deleteOlderThan` called directly also rejects a non-positive `batchSize`.
 
 ### Examples
 

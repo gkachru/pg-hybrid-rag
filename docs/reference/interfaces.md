@@ -76,6 +76,7 @@ See [Connect your database driver](/how-to/connect-database-driver) for implemen
 ```ts
 interface RagDatabase {
   readonly supportsAttributeFilters?: boolean;
+  readonly supportsVectorAttributeFilters?: boolean;
   vectorSearch?(p: VectorSearchParams): Promise<RankedCandidate[]>;
   deleteOlderThan?(p: DeleteOlderThanParams): Promise<number>;
   exportVectors?(p: ExportVectorsParams): Promise<ExportRow[]>;
@@ -108,14 +109,15 @@ type ChunkRow = {
 };
 ```
 
-The storage and search back end used by `RagPipeline` and `RagIndexer`.
+The storage and search back end used by `RagPipeline`, `RagIndexer` and `RagExporter`.
 
 | Member | Contract |
 |--------|----------|
 | `supportsAttributeFilters` | `true` only if `hybridSearch` applies `params.attributeFilter` inside every leg. When absent or `false`, `RagPipeline` throws `AttributeFiltersUnsupportedError` for any filtered search instead of ignoring the filter. |
+| `supportsVectorAttributeFilters` | `true` only if `vectorSearch` applies `p.attributeFilter`. When absent or `false`, `searchByVector`, `similarTo` and `findNearDuplicates` throw `AttributeFiltersUnsupportedError` for a filtered call instead of ignoring the filter. `PostgresRagDatabase` sets it to `true`. |
 | `vectorSearch` | Optional. Vector-only search for `VectorSearchParams`, best first, with `score` set to cosine similarity. Required by `RagPipeline.searchByVector`, `similarTo` and `findNearDuplicates`, which throw `CapabilityUnsupportedError` when it is missing. |
-| `deleteOlderThan` | Optional. Deletes rows of the given `sourceTypes` created before `olderThan`, at most `batchSize` per call, and returns the number deleted. Required by `RagIndexer.deleteOlderThan`. |
-| `exportVectors` | Optional. Returns up to `limit` rows with their embeddings in `(created_at, id)` order after the `after` keyset position. Required by `RagExporter`. |
+| `deleteOlderThan` | Optional. Deletes rows of the given `sourceTypes` created before `olderThan`, in batches of at most `batchSize` rows, and returns the total number deleted. Required by `RagIndexer.deleteOlderThan`. |
+| `exportVectors` | Optional. Returns up to `limit` rows with their embeddings in `(created_at, id)` order after the `after` keyset position. Required by `RagExporter`. Each row must carry `createdAtText` in exactly the form `YYYY-MM-DDTHH:MM:SS.ffffffZ` (UTC, six fractional digits); the cursor built from the last row is rejected with `InvalidCursorError` on the next page otherwise. |
 | `hybridSearch` | Runs the vector, keyword and full-text legs for [`HybridSearchParams`](/reference/types#hybridsearchparams) and returns each leg's candidates ranked best first. The pipeline fuses them by rank (RRF) or by `score` (linear fusion). Should return `[]` without querying for each leg in `params.skipLegs`; the pipeline also discards rows for those legs, so an implementation that ignores `skipLegs` still produces correct results. |
 | `insertChunks` | Inserts rows without deleting existing ones. |
 | `deleteBySource` | Deletes all rows for `(tenantId, sourceType, sourceId)`. `RagIndexer.deleteSource` uses this method, and so does `RagIndexer.index` when `chunks` is empty. |

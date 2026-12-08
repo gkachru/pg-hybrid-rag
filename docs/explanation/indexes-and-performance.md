@@ -15,6 +15,8 @@ This page explains which index serves each search leg, why the SQL is written th
 | Attribute filters | `idx_rag_attributes` | Migration 017 | GIN, `jsonb_path_ops` |
 | Tenant filter | `idx_rag_tenant` | Migration 002 | B-tree on `tenant_id` |
 | Re-index and delete | `idx_rag_source` | Migration 016 | B-tree on `(tenant_id, source_type, source_id)` |
+| Export by source type, and retention | `idx_rag_source_created` | Migration 023 | B-tree on `(tenant_id, source_type, created_at, id)` |
+| Export of all source types | `idx_rag_tenant_created` | Migration 024 | B-tree on `(tenant_id, created_at, id)` |
 | Stop-word uniqueness | `idx_rag_stop_words_tenant_lang_word` | Migration 020 | Unique B-tree on `rag_stop_words (tenant_id, language, word)` |
 
 All of these indexes are on `rag_documents` except the last, which keeps `rag_stop_words` free of duplicate rows rather than serving a search leg.

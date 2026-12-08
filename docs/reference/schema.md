@@ -35,6 +35,8 @@ Re-indexing a source deletes its rows and inserts new ones, so `id` and `created
 | `rag_documents_pkey` | Primary key on `id` | Row identity | Always |
 | `idx_rag_tenant` | B-tree `(tenant_id)` | Tenant filtering, RLS checks | Always |
 | `idx_rag_source` | B-tree `(tenant_id, source_type, source_id)` | `deleteBySource`, `replaceSource` | Always |
+| `idx_rag_source_created` | B-tree `(tenant_id, source_type, created_at, id)` | `RagExporter` keyset export with `sourceTypes`, `deleteOlderThan` | Always (migration 023) |
+| `idx_rag_tenant_created` | B-tree `(tenant_id, created_at, id)` | `RagExporter` keyset export without `sourceTypes` | Always (migration 024) |
 | `idx_rag_embedding_ivfflat` | IVFFlat `(embedding vector_cosine_ops) WITH (lists = 100)` | Vector leg | Always, unless `vectorchord` |
 | `idx_rag_embedding_vchordrq` | `vchordrq (embedding vector_cosine_ops)` | Vector leg | `vectorchord` (replaces IVFFlat) |
 | `idx_rag_content_normalized_trgm` | GIN `(content_normalized gin_trgm_ops)` | Keyword leg (pg_trgm) | Always |

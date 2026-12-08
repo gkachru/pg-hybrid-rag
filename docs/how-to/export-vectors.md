@@ -4,7 +4,7 @@ This guide shows how to walk all of a tenant's stored embeddings in pages, how t
 
 ## Before you begin
 
-- Run migration 023 so the export query has its index (see [Run migrations](/how-to/run-migrations)). Without it the export still works but scans more rows.
+- Run migrations 023 and 024 so the export query has its indexes (see [Run migrations](/how-to/run-migrations)). Without them the export still works but scans more rows.
 - Use a `RagDatabase` that implements `exportVectors()`. `PostgresRagDatabase` does.
 
 ## Walk every page
@@ -75,7 +75,7 @@ async function nightlyExport(lastCutoff: Date | undefined): Promise<Date> {
 }
 ```
 
-`createdAfter` is inclusive and `createdBefore` is exclusive, so consecutive windows neither overlap nor leave a gap. Key the destination by `row.id` anyway, so a retried run is harmless.
+`createdAfter` is inclusive and `createdBefore` is exclusive, so consecutive windows neither overlap nor leave a gap, provided indexing transactions finish within the lag. Key the destination by `row.id` anyway, so a retried run is harmless.
 
 Note that a re-indexed source gets new rows with new `created_at` values, so it appears again in the next window. Treat `id` as the identity of a chunk version, not of the source.
 

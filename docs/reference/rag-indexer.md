@@ -93,6 +93,15 @@ Steps, in order:
 | The embedder returns a different number of vectors than chunks | `Error`: `Embedder returned <n> embeddings for <m> chunks`. Nothing is written. |
 | `db.replaceSource()` rejects | The database error. With `PostgresRagDatabase` the transaction is rolled back, so the old chunks remain. |
 
+With `PostgresRagDatabase`, a vector whose length differs from `embeddingDimensions` (when set) is rejected before any SQL runs. Without that option, a wrong length fails in pgvector.
+
+```ts
+// Reuse vectors computed elsewhere instead of calling the embedder.
+await indexer.index("faq", "9a1c7e52-3b84-4d6f-8e21-5f0b7c3d9a64", chunks, "en", {
+  embeddings: chunks.map(() => new Array<number>(1024).fill(0.01)),
+});
+```
+
 ### deleteSource()
 
 <!-- no-check -->
@@ -106,15 +115,6 @@ Deletes every chunk of `(sourceType, sourceId)` for the indexer's tenant by call
 await indexer.deleteSource("article", "3f2b8c1e-5d4a-4b7e-9c2f-1a6d8e0b4c71");
 ```
 
-With `PostgresRagDatabase`, a vector whose length differs from `embeddingDimensions` (when set) is rejected before any SQL runs. Without that option, a wrong length fails in pgvector.
-
-```ts
-// Reuse vectors computed elsewhere instead of calling the embedder.
-await indexer.index("faq", "9a1c7e52-3b84-4d6f-8e21-5f0b7c3d9a64", chunks, "en", {
-  embeddings: chunks.map(() => new Array<number>(1024).fill(0.01)),
-});
-```
-
 ### deleteOlderThan()
 
 <!-- no-check -->
@@ -126,7 +126,7 @@ deleteOlderThan(
 ): Promise<number>
 ```
 
-Deletes the indexer's tenant's chunks whose `source_type` is in `sourceTypes` and whose `created_at` is before `olderThan`, in batches, and returns the total number of rows deleted. See [Delete old documents](/how-to/retention).
+Deletes the indexer's tenant's chunks whose `source_type` is in `sourceTypes` and whose `created_at` is before `olderThan`, in batches, and returns the total number of rows deleted. See [Delete old data with retention](/how-to/retention).
 
 | Parameter | Description |
 |---|---|
@@ -138,12 +138,14 @@ Deletes the indexer's tenant's chunks whose `source_type` is in `sourceTypes` an
 |---|---|
 | `db.deleteOlderThan` is not implemented | `CapabilityUnsupportedError("deleteOlderThan")` |
 | `sourceTypes` is empty, `olderThan` is not a valid `Date`, or `batchSize` is out of range | `Error`, before any database call |
+| A `sourceTypes` value contains a comma | `Error`: `sourceTypes values must not contain a comma (got "<value>"); the string_to_array() binding splits on commas.` |
+| A batch fails after earlier batches committed | `RetentionIncompleteError`; its `deleted` field holds the rows already deleted. If the first batch fails, the database error propagates. |
 
 Logs one `info` call (`Old documents deleted`) with the total.
 
 ## Related
 
-- [Delete old documents](/how-to/retention)
+- [Delete old data with retention](/how-to/retention)
 - [Chunker](/reference/chunker)
 - [PostgresRagDatabase](/reference/postgres-rag-database)
 - [Index documents](/how-to/index-documents)

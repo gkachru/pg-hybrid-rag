@@ -45,7 +45,6 @@ new PostgresRagDatabase(txProvider: TransactionProvider, options?: PostgresRagDa
 | `ivfflatProbes` is not a positive integer (`0`, a negative number, a fraction or `NaN`) | `Error`: `ivfflatProbes must be a positive integer (got <value>)` |
 | `ivfflatIterativeScan` is not `"off"` or `"relaxed_order"` (for example `"strict_order"`, which pgvector supports only for HNSW) | `Error`: `ivfflatIterativeScan must be "off" or "relaxed_order" (got <value>)` |
 | `ivfflatMaxProbes` is set and is not a positive integer | `Error`: `ivfflatMaxProbes must be a positive integer (got <value>)` |
-
 | `embeddingDimensions` is set and is not a positive integer | `Error`: `embeddingDimensions must be a positive integer (got <value>)` |
 
 `ivfflatMaxProbes` is validated even when the iterative scan is off.
@@ -60,6 +59,15 @@ readonly supportsAttributeFilters: boolean
 ```
 
 `true` when the configured FTS strategy has `supportsAttributeFilters === true`. The vector and keyword legs always apply attribute filters. Both built-in strategies support them, so this is `true` unless you pass a custom strategy without the flag. `RagPipeline` refuses filtered searches when it is not `true`.
+
+### supportsVectorAttributeFilters
+
+<!-- no-check -->
+```ts
+readonly supportsVectorAttributeFilters: true
+```
+
+Always `true`: `vectorSearch()` applies attribute filters in its own SQL whatever the FTS strategy, so `searchByVector`, `similarTo` and `findNearDuplicates` accept a `filter` even when `supportsAttributeFilters` is `false`.
 
 ## Methods
 
@@ -167,7 +175,7 @@ vectorSearch(p: VectorSearchParams): Promise<RankedCandidate[]>
 
 Vector-only search, used by `RagPipeline.searchByVector()`, `similarTo()` and `findNearDuplicates()` (see [RagPipeline](/reference/rag-pipeline)). Exactly one of `p.embeddingStr` (a `[a,b,...]` literal) or `p.reference` must be set, otherwise it throws `Error`. Statements are tenant-scoped, take the same optional filters as `hybridSearch()`, run with the vector planner settings below, and return at most `p.limit` rows with `score = 1 - cosine distance` at or above `p.minScore`. Each row carries `chunkIndex`.
 
-A reference search (`p.reference` with `mode` `"all"`, `"mean"` or `"first"`, or an explicit `chunkIndex`) uses the stored vectors of that source. `p.excludeSelf` (`"source"` or `"chunk"`) removes the reference's own rows. If the reference matches no rows for the tenant it throws `ReferenceNotFoundError`. A dimension mismatch against `embeddingDimensions` throws before any SQL.
+A reference search (`p.reference` with `mode` `"all"`, `"mean"` or `"first"`, or an explicit `chunkIndex`) uses the stored vectors of that source. `p.excludeSelf` (`"source"` or `"chunk"`) removes the reference's own rows; rows with a NULL `source_id` are kept. Mode `"all"` searches with at most the first 20 chunks of the source, in chunk-index order. If the reference matches no rows for the tenant, or `sourceId` is not a UUID, it throws `ReferenceNotFoundError`. A dimension mismatch against `embeddingDimensions` throws before any SQL.
 
 ### deleteOlderThan()
 
@@ -176,7 +184,7 @@ A reference search (`p.reference` with `mode` `"all"`, `"mean"` or `"first"`, or
 deleteOlderThan(p: DeleteOlderThanParams): Promise<number>
 ```
 
-Deletes rows of `p.tenantId` with `source_type` in `p.sourceTypes` and `created_at < p.olderThan`, oldest first, in batches of `p.batchSize`. Each batch is its own connection and transaction (`BEGIN`/`COMMIT`, or the caller's transaction with `manageTransaction: false`), so locks and WAL stay bounded. It stops at the first batch smaller than `batchSize` and returns the total deleted. A source type containing a comma throws `Error`. Served by the index from migration 023. See [Delete old documents](/how-to/retention).
+Deletes rows of `p.tenantId` with `source_type` in `p.sourceTypes` and `created_at < p.olderThan`, in batches of `p.batchSize` (no guaranteed order within or across batches). Each batch is its own connection and transaction (`BEGIN`/`COMMIT`, or the caller's transaction with `manageTransaction: false`), so locks and WAL stay bounded. It stops at the first batch smaller than `batchSize` and returns the total deleted. A `batchSize` that is not a positive integer, or a source type containing a comma, throws `Error` before any SQL. If a batch fails after earlier batches committed, it throws `RetentionIncompleteError` with the rows already deleted; concurrent deleters can stop early (a short batch), so rerun to finish. Served by the index from migration 023. See [Delete old data with retention](/how-to/retention).
 
 ### exportVectors()
 
@@ -185,7 +193,7 @@ Deletes rows of `p.tenantId` with `source_type` in `p.sourceTypes` and `created_
 exportVectors(p: ExportVectorsParams): Promise<ExportRow[]>
 ```
 
-Returns one keyset page of stored vectors for `p.tenantId`, ordered by `(created_at, id)`, at most `p.limit` rows. It selects `id`, `source_type`, `source_id`, `chunk_index`, the embedding, `metadata`, `created_at` and `created_at::text`; the text form keeps microsecond precision for the cursor. `p.createdBefore` is required and exclusive; `p.createdAfter` is inclusive; `p.after` continues after a `(createdAt, id)` pair. Use [`RagExporter`](/reference/rag-exporter) rather than calling this directly. Served by the index from migration 023.
+Returns one keyset page of stored vectors for `p.tenantId`, ordered by `(created_at, id)`, at most `p.limit` rows. It selects `id`, `source_type`, `source_id`, `chunk_index`, the embedding, `metadata`, `created_at` and a UTC ISO-8601 text form of `created_at` (`to_char(created_at AT TIME ZONE 'UTC', ...)`); the text form keeps microsecond precision for the cursor and parses to the same instant whatever the connection's `DateStyle` or `TimeZone`. `p.createdBefore` is required and exclusive; `p.createdAfter` is inclusive; `p.after` continues after a `(createdAt, id)` pair. Use [`RagExporter`](/reference/rag-exporter) rather than calling this directly. With one or more source types it is served by `idx_rag_source_created` (migration 023), one ordered scan per type; with none, by `idx_rag_tenant_created` (migration 024).
 
 ## Planner settings
 

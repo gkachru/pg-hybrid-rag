@@ -249,14 +249,14 @@ buildBm25Query("best phones market", lookup); // "best phones smartphones market
 
 ## Fusion
 
-Both functions take the legs in the order `RagPipeline` uses, `[vector, keyword, fts]`, deduplicate candidates by `RankedCandidate.id` (the first occurrence's content is kept), sort by fused score descending, keep `topK`, and convert to `RagResult` (metadata or attribute JSON that fails to parse becomes `{}` or `[]`). A missing entry in `weights` counts as `1`. A weight of `0` does not remove a leg in these functions: its candidates still enter the fused list, contributing `0` to their score, so they can fill remaining `topK` slots. (`RagPipeline` disables a weight-`0` leg before fusion, so this applies only when you call the functions directly.)
+Both functions take the legs in the order `RagPipeline` uses, `[vector, keyword, fts]`, deduplicate candidates by `RankedCandidate.id` (the first occurrence's content is kept), sort by fused score descending, keep `topK`, and convert to `RagResult` (metadata or attribute JSON that fails to parse becomes `{}` or `[]`). A leg's optional `name` (`"vector"`, `"keyword"` or `"fts"`) labels it; a leg without a name takes the name of its position in that order, and legs past the third have none. Each result carries `chunkIndex`, `legScores` (the raw score from each named leg that reported a finite score) and `legRanks` (the 1-based rank in each named leg that matched the row). A missing entry in `weights` counts as `1`. A weight of `0` does not remove a leg in these functions: its candidates still enter the fused list, contributing `0` to their score, so they can fill remaining `topK` slots. (`RagPipeline` disables a weight-`0` leg before fusion, so this applies only when you call the functions directly.)
 
 ### applyRRF
 
 <!-- no-check -->
 ```ts
 function applyRRF(
-  legs: Array<{ items: RankedCandidate[] }>,
+  legs: Array<{ items: RankedCandidate[]; name?: LegName }>,
   rrfK: number,
   topK: number,
   weights?: number[],
@@ -285,7 +285,7 @@ const fused = applyRRF(
 <!-- no-check -->
 ```ts
 function applyLinearFusion(
-  legs: Array<{ items: RankedCandidate[] }>,
+  legs: Array<{ items: RankedCandidate[]; name?: LegName }>,
   topK: number,
   weights?: number[],
   normalizer?: FusionNormalizer, // default "minmax"

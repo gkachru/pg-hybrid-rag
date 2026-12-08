@@ -14,6 +14,7 @@ import {
   FilterValidationError,
   InvalidCursorError,
   ReferenceNotFoundError,
+  RetentionIncompleteError,
 } from "pg-hybrid-rag";
 ```
 
@@ -26,7 +27,8 @@ All classes extend `Error` and set `name` to the class name, so `instanceof` and
 | [`CapabilityUnsupportedError`](#capabilityunsupportederror) | `RagPipeline`, `RagIndexer`, `RagExporter` | none | No |
 | [`ReferenceNotFoundError`](#referencenotfounderror) | `similarTo`, `findNearDuplicates` | none | No |
 | [`InvalidCursorError`](#invalidcursorerror) | `RagExporter.exportVectors` | none | No |
-| [`FilterValidationError`](#filtervalidationerror) | `RagPipeline.search`, `assertValidFilter` | `errors: string[]` | No |
+| [`RetentionIncompleteError`](#retentionincompleteerror) | `PostgresRagDatabase.deleteOlderThan` (and `RagIndexer.deleteOlderThan`) | `deleted: number`, `cause` | Yes, once the cause is fixed |
+| [`FilterValidationError`](#filtervalidationerror) | `RagPipeline.search`, `searchByVector`, `similarTo`, `findNearDuplicates`, `assertValidFilter` | `errors: string[]` | No |
 | [`EmbeddingApiError`](#embeddingapierror) | `OpenAiCompatibleEmbedder` | `status: number` | For 429 and 5xx |
 | [`EmbeddingResponseError`](#embeddingresponseerror) | `OpenAiCompatibleEmbedder` | none | No |
 | [`FilterModelApiError`](#filtermodelapierror) | `OpenAiCompatibleFilterModel` | `status: number` | For 429 and 5xx |
@@ -41,6 +43,7 @@ Thrown when an attribute filter is requested but the configured database or FTS 
 Thrown by:
 
 - `RagPipeline.search` / `searchWithDiagnostics`, before any embedding or database work, when `filter` is set or `autoFilter: true`, and `RagDatabase.supportsAttributeFilters` is not `true`. Default message: `Attribute filters are not supported by the configured database/FTS strategy`.
+- `RagPipeline.searchByVector` / `similarTo` / `findNearDuplicates`, before any database work, when `filter` is set and `RagDatabase.supportsVectorAttributeFilters` is not `true`. The message says to set `supportsVectorAttributeFilters = true` once `vectorSearch` applies `VectorSearchParams.attributeFilter`.
 - `PostgresRagDatabase.hybridSearch`, when `params.attributeFilter` is set and the configured `FtsStrategy` does not set `supportsAttributeFilters: true`. The message says to set `supportsAttributeFilters = true` once the strategy applies `FtsContext.attributeFilter`.
 
 Fields: `message`, `name`. The constructor takes an optional message.
@@ -77,7 +80,7 @@ try {
 
 Module: `src/metadata/filterSchema.ts`.
 
-Thrown by `assertValidFilter`, and by `RagPipeline.search` / `searchWithDiagnostics` when the explicit `filter` option is invalid. The check runs before any embedding or database work.
+Thrown by `assertValidFilter`, and by `RagPipeline.search` / `searchWithDiagnostics` when the explicit `filter` option is invalid. `searchByVector`, `similarTo` and `findNearDuplicates` throw it for an invalid `filter` too. The check runs before any embedding or database work.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -157,13 +160,19 @@ Thrown when the configured `RagDatabase` does not implement an optional member t
 
 Module: `src/errors.ts`.
 
-Thrown when the source (or the explicit chunk) named by a `SourceReference` has no rows for the tenant. Constructor: `(sourceType, sourceId, chunkIndex?)`; the message is `Reference not found: <sourceType>/<sourceId>` with `#<chunkIndex>` appended when a chunk was given. Retry: no, unless the source is indexed in between.
+Thrown when the source (or the explicit chunk) named by a `SourceReference` has no rows for the tenant. `PostgresRagDatabase` also throws it, without a query, when `sourceId` is not a UUID (the `source_id` column is `uuid`, so no such row can exist). Constructor: `(sourceType, sourceId, chunkIndex?)`; the message is `Reference not found: <sourceType>/<sourceId>` with `#<chunkIndex>` appended when a chunk was given. Retry: no, unless the source is indexed in between.
 
 ## InvalidCursorError
 
 Module: `src/errors.ts`.
 
-Thrown when an export cursor is malformed or was issued for a different export window (different `sourceTypes`, `createdAfter` or `createdBefore`). The message is `Invalid export cursor: <reason>`. Retry: no. Restart the export without a cursor.
+Thrown when an export cursor is malformed or was issued for a different export window (different `sourceTypes`, `createdAfter` or `createdBefore`). Malformed includes a token over 2048 characters and a keyset position that is not a UTC microsecond timestamp plus a UUID, so a tampered cursor fails here rather than as a database cast error. The message is `Invalid export cursor: <reason>`. Retry: no. Restart the export without a cursor.
+
+## RetentionIncompleteError
+
+Module: `src/errors.ts`.
+
+Thrown by `PostgresRagDatabase.deleteOlderThan` when a batch fails after earlier batches already committed. `deleted` is the number of rows those batches removed and `cause` is the original error. When the first batch fails, nothing was deleted and the original error is thrown as-is. Retry: yes, once the cause is fixed; the delete is idempotent and continues with the rows that remain.
 
 ## Other errors
 
@@ -185,8 +194,24 @@ These are thrown as plain `Error` (or `AggregateError`), so match them by messag
 | `CachingMetadataCatalog.register` | A registry key is invalid. | `Invalid registry keys:` |
 | `ragMigrate` | The SQL directory (`sqlDir`, or the package's own `sql/` directory when `sqlDir` is omitted) does not exist. Version 0.2.5 and earlier can't locate the directory when installed as a package; pass `sqlDir` on those versions (see [Migrations](/reference/migrations#sql-directory)). | `ragMigrate: SQL directory not found at <path>` |
 | `serializeAttributes` | A decimal entry's `v` is not a decimal string. | `decimal entry` |
+| `RagPipeline.searchByVector` / `similarTo` / `findNearDuplicates` | `vector` is empty or not an array. | `vector must be a non-empty array of numbers` |
+| `RagPipeline.searchByVector` / `similarTo` / `findNearDuplicates` | `vector` holds a non-finite number. | `vector must contain only finite numbers` |
+| `RagPipeline.searchByVector` / `similarTo` / `findNearDuplicates` | `topK` is not an integer from 1 to 1000. | `topK must be an integer between 1 and 1000` |
+| `RagPipeline.searchByVector` / `similarTo` / `findNearDuplicates` | `vectorMinScore` is not a finite number from -1 to 1. | `vectorMinScore must be a number between -1 and 1` |
+| `RagPipeline.similarTo` | `excludeSelf` is not `true`, `false`, `"source"` or `"chunk"`. | `excludeSelf must be true, false, "source" or "chunk"` |
+| `RagPipeline.findNearDuplicates` | `threshold` is missing or not a number from 0 to 1. | `threshold is required and must be a number between 0 and 1` |
+| `RagPipeline.findNearDuplicates` | `limit` is not a positive integer. | `limit must be a positive integer` |
+| `RagExporter.exportVectors` | `createdBefore` is missing or not a valid `Date`. | `createdBefore is required and must be a valid Date` |
+| `RagExporter.exportVectors` | `createdAfter` is not a valid `Date`, or is not earlier than `createdBefore`. | `createdAfter must be a valid Date` / `createdAfter must be earlier than createdBefore` |
+| `RagExporter.exportVectors` | `pageSize` is not an integer from 1 to 10000. | `pageSize must be an integer between 1 and 10000` |
+| `RagIndexer.index` | `options.embeddings` has the wrong count, an empty or non-array vector, a ragged vector, or a non-finite value. | `embeddings has <n> entries for <m> chunks` / `embeddings[<i>] must be a non-empty array of numbers` / `embeddings[<i>] has <n> dimensions, expected <d>` / `embeddings[<i>] must contain only finite numbers` |
+| `RagIndexer.deleteOlderThan` | `sourceTypes` is empty, `olderThan` is not a valid `Date`, or `batchSize` is out of range. | `sourceTypes must be a non-empty array` / `olderThan must be a valid Date` / `batchSize must be an integer between 1 and 50000` |
+| `PostgresRagDatabase.deleteOlderThan` | `batchSize` is not a positive integer, or a `sourceTypes` value contains a comma. | `batchSize must be a positive integer` / `sourceTypes values must not contain a comma` |
+| `new PostgresRagDatabase` | `embeddingDimensions` is set and is not a positive integer. | `embeddingDimensions must be a positive integer` |
+| `PostgresRagDatabase` search, `vectorSearch` and insert | `embeddingDimensions` is set and a vector has another length. Thrown before any SQL runs. | `Embedding dimension mismatch: expected <n>, got <m>` |
+| `PostgresRagDatabase.vectorSearch` | Params hold both or neither of `embeddingStr` and `reference`. | `vectorSearch requires exactly one of embeddingStr or reference` |
 
-Database driver errors (for example a dimension mismatch on insert, a missing extension, or an RLS violation) propagate unchanged from your `SqlClient`.
+Without `embeddingDimensions`, a dimension mismatch on insert or search is not caught by the library and fails in the database. Other database driver errors (for example a missing extension or an RLS violation) propagate unchanged from your `SqlClient`.
 
 ## Related
 
