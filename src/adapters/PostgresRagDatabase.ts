@@ -9,12 +9,15 @@ import type {
 import { CJK_LANGUAGES } from "../recommend.js";
 import type {
   DeleteOlderThanParams,
+  ExportRow,
+  ExportVectorsParams,
   HybridSearchParams,
   RankedCandidate,
   VectorSearchParams,
 } from "../types.js";
 import { TsvectorFts } from "./fts/TsvectorFts.js";
 import type { PgContext } from "./pgContext.js";
+import { exportVectors as pgExportVectors } from "./pgExport.js";
 import { deleteOlderThan as pgDeleteOlderThan } from "./pgRetention.js";
 import { vectorSearch as pgVectorSearch } from "./pgVectorSearch.js";
 import { buildFilters, SCORE_TIE_BREAK, toRankedCandidate } from "./sqlHelpers.js";
@@ -96,7 +99,7 @@ export interface PostgresRagDatabaseOptions {
   embeddingDimensions?: number;
   /**
    * @internal Test seam: replace the producer-module delegates (vector-leg SQL builder, vector
-   * search, retention) without process-wide module mocking. Not part of the public API.
+   * search, retention, export) without process-wide module mocking. Not part of the public API.
    */
   delegates?: Partial<PgDelegates>;
 }
@@ -106,6 +109,7 @@ export interface PgDelegates {
   buildHybridVectorLegSql: typeof buildHybridVectorLegSql;
   vectorSearch: typeof pgVectorSearch;
   deleteOlderThan: typeof pgDeleteOlderThan;
+  exportVectors: typeof pgExportVectors;
 }
 
 interface KeywordLegSql {
@@ -251,6 +255,7 @@ export class PostgresRagDatabase implements RagDatabase {
       buildHybridVectorLegSql,
       vectorSearch: pgVectorSearch,
       deleteOlderThan: pgDeleteOlderThan,
+      exportVectors: pgExportVectors,
       ...options?.delegates,
     };
     this.pgContext = {
@@ -597,6 +602,11 @@ export class PostgresRagDatabase implements RagDatabase {
   /** Batched delete of old rows for the given source types (delegates to pgRetention). */
   deleteOlderThan(p: DeleteOlderThanParams): Promise<number> {
     return this.delegates.deleteOlderThan(this.pgContext, p);
+  }
+
+  /** Keyset-paged export of stored vectors (delegates to pgExport). */
+  exportVectors(p: ExportVectorsParams): Promise<ExportRow[]> {
+    return this.delegates.exportVectors(this.pgContext, p);
   }
 
   async deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<void> {

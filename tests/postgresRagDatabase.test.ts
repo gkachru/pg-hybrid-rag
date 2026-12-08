@@ -11,6 +11,7 @@ import type { FtsContext, FtsStrategy, SqlClient, TransactionProvider } from "..
 import { assertValidFilter } from "../src/metadata/filterSchema.js";
 import type {
   DeleteOlderThanParams,
+  ExportVectorsParams,
   HybridSearchParams,
   VectorSearchParams,
 } from "../src/types.js";
@@ -23,6 +24,7 @@ import type {
 const delegated = {
   vectorSearch: [] as Array<[PgContext, VectorSearchParams]>,
   deleteOlderThan: [] as Array<[PgContext, DeleteOlderThanParams]>,
+  exportVectors: [] as Array<[PgContext, ExportVectorsParams]>,
 };
 const fakeDelegates: PostgresRagDatabaseOptions["delegates"] = {
   buildHybridVectorLegSql: (p: HybridSearchParams, iterative: boolean) => {
@@ -66,6 +68,10 @@ const fakeDelegates: PostgresRagDatabaseOptions["delegates"] = {
   deleteOlderThan: async (ctx: PgContext, p: DeleteOlderThanParams) => {
     delegated.deleteOlderThan.push([ctx, p]);
     return 7;
+  },
+  exportVectors: async (ctx: PgContext, p: ExportVectorsParams) => {
+    delegated.exportVectors.push([ctx, p]);
+    return [];
   },
 };
 
@@ -1053,7 +1059,7 @@ describe("PostgresRagDatabase keyword leg chunk_index", () => {
 describe("PostgresRagDatabase delegation", () => {
   const ctxOf = (i: number, list: Array<[PgContext, unknown]>) => list[i]?.[0] as PgContext;
 
-  it("test_delegates: the two methods pass a PgContext to the pg* modules", async () => {
+  it("test_delegates: the three methods pass a PgContext to the pg* modules", async () => {
     if (process.env.SUPERLITE_REAL === "1") return;
     const { txProvider } = recordingTx();
     const db = new PostgresRagDatabase(txProvider, { manageTransaction: false });
@@ -1064,13 +1070,17 @@ describe("PostgresRagDatabase delegation", () => {
       olderThan: new Date(0),
       batchSize: 5,
     };
+    const ep: ExportVectorsParams = { tenantId: "t1", createdBefore: new Date(0), limit: 1 };
     expect(await db.vectorSearch(vp)).toEqual([]);
     expect(await db.deleteOlderThan(dp)).toBe(7);
+    expect(await db.exportVectors(ep)).toEqual([]);
     expect(delegated.vectorSearch.at(-1)?.[1]).toBe(vp);
     expect(delegated.deleteOlderThan.at(-1)?.[1]).toBe(dp);
+    expect(delegated.exportVectors.at(-1)?.[1]).toBe(ep);
     for (const [list, i] of [
       [delegated.vectorSearch, delegated.vectorSearch.length - 1],
       [delegated.deleteOlderThan, delegated.deleteOlderThan.length - 1],
+      [delegated.exportVectors, delegated.exportVectors.length - 1],
     ] as const) {
       const ctx = ctxOf(i, list as Array<[PgContext, unknown]>);
       expect(ctx.txProvider).toBe(txProvider);

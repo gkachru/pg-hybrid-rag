@@ -2,8 +2,18 @@ import { describe, expect, test } from "bun:test";
 import {
   CapabilityUnsupportedError,
   InvalidCursorError,
+  RagExporter,
+  type RagExporterConfig,
   ReferenceNotFoundError,
 } from "../src/index.js";
+
+describe("barrel exports", () => {
+  test("test_rag_exporter_exported_from_barrel", () => {
+    expect(typeof RagExporter).toBe("function");
+    const check: RagExporterConfig | undefined = undefined;
+    expect(check).toBeUndefined();
+  });
+});
 
 describe("knowledge agents errors", () => {
   test("test_error_names", () => {

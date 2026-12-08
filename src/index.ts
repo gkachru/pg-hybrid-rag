@@ -85,6 +85,8 @@ export { ragMigrate } from "./migrate.js";
 export type { ArabicNormalizeOptions } from "./normalize.js";
 export { LanguageNormalizer, normalizeForLanguage } from "./normalize.js";
 export { stripTrailingPunctuation, TRAILING_PUNCTUATION } from "./punctuation.js";
+export type { RagExporterConfig } from "./RagExporter.js";
+export { RagExporter } from "./RagExporter.js";
 export type { RagIndexerConfig } from "./RagIndexer.js";
 export { RagIndexer } from "./RagIndexer.js";
 export type { RagPipelineConfig } from "./RagPipeline.js";
