@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.5
 
 ### Added
 
@@ -13,6 +13,14 @@
   query for fallback steps. `OpenAiCompatibleTranslator` is included.
 - `SearchDiagnostics.languageFallback`: detected language, languages tried with their top scores,
   and the one that answered.
+
+### Documentation
+
+- New tutorial: search a multilingual help center. New how-to pages and sections: troubleshooting,
+  language fallback with starting thresholds, sending multilingual results to an LLM, and when to
+  use BM25.
+- `queryTranslationTimeoutMs` defaults to 500 ms, which is too short for many hosted language
+  models; the guide recommends measuring yours and raising it.
 
 ### Behavior notes
 

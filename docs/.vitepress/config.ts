@@ -130,7 +130,7 @@ export default defineConfig({
       { text: "Reference", link: "/reference/", activeMatch: "/reference/" },
       { text: "Explanation", link: "/explanation/", activeMatch: "/explanation/" },
       {
-        text: "v0.7.0",
+        text: "v0.7.5",
         items: [
           {
             text: "Changelog",

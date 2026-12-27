@@ -15,7 +15,7 @@ You need:
   database and embedding server still running.
 - The twelve articles from Step 1 of [Measure and tune search quality](/tutorials/measure-search-quality),
   and the reranker service and `reranker.ts` from Step 6 of the same tutorial.
-- A version of pg-hybrid-rag later than 0.7.0. Language fallback isn't in 0.7.0.
+- pg-hybrid-rag 0.7.5 or later, the first version with language fallback.
 
 If you did [Plug in another chunking library](/tutorials/plug-in-a-chunking-library), make sure
 you removed its notes in Step 7, or your results will differ from the ones shown here.
