@@ -148,7 +148,7 @@ Evaluate both on your set; neither wins everywhere.
 ## Trim weak results
 
 - `minRelevance` drops fused results below a fraction of the top fused score. `0.5` keeps results scoring at least half the best one. It applies before reranking.
-- `keywordMinScore` sets how similar a chunk's words must be to the query for the keyword leg. Raise it to cut fuzzy matches; lower it to catch misspellings and partial words.
+- `keywordMinScore` sets how similar a chunk's words must be to the query for the keyword leg. Raise it to cut fuzzy matches; lower it to catch misspellings and partial words. It also sets the cost of the leg: at the default `0.35` most chunks can be candidates, which gets slow for a tenant with tens of thousands of chunks. Try `0.5` to `0.6` on your evaluation set, or skip the leg with `keywordWeight: 0`. See [Indexes and performance](/explanation/indexes-and-performance#writing-predicates-the-index-can-use).
 - With reranking, use the reranker cutoffs instead; see [Rerank results](/how-to/rerank#drop-unrelated-results).
 
 ## Widen the candidate pool

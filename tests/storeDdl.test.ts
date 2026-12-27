@@ -7,9 +7,14 @@ import {
   buildFeatureDdl,
   buildRlsDdl,
   buildVectorIndexDdl,
+  ivfflatMemoryMb,
+  LAYOUT_VERSION,
   listsForRows,
+  resolveStoreTable,
+  STORE_NAME_PATTERN,
   storeTable,
 } from "../src/stores/storeDdl.js";
+import { UPGRADES } from "../src/stores/syncStores.js";
 
 const none: StoreFeatures = {
   rls: false,
@@ -42,6 +47,24 @@ describe("storeTable", () => {
       expect(() => storeTable(name)).toThrow(StoreError);
       expect(() => buildCreateDdl(name, 384, none)).toThrow(StoreError);
     }
+  });
+});
+
+describe("resolveStoreTable", () => {
+  it("returns rag_documents for the default store, else the store's own table", () => {
+    expect(resolveStoreTable("default")).toEqual({
+      table: "rag_documents",
+      indexPrefix: "idx_rag_",
+    });
+    expect(resolveStoreTable("e5")).toEqual(storeTable("e5"));
+    expect(() => resolveStoreTable("a-b")).toThrow(StoreError);
+    expect(STORE_NAME_PATTERN.test("a-b")).toBe(false);
+  });
+});
+
+describe("LAYOUT_VERSION", () => {
+  it("is the highest upgrade version, or 1 without upgrades", () => {
+    expect(LAYOUT_VERSION).toBe(Math.max(1, ...UPGRADES.map((u) => u.version)));
   });
 });
 
@@ -189,6 +212,18 @@ describe("vector index", () => {
   it("rejects a non-positive or non-integer lists value", () => {
     for (const lists of [0, -1, 1.5, Number.NaN]) {
       expect(() => buildVectorIndexDdl(storeTable("e5"), none, lists)).toThrow();
+    }
+  });
+
+  // The figures pgvector 0.8.7 itself reports ("memory required is N MB")
+  it("computes the memory the ivfflat build asks for", () => {
+    for (const [dimensions, lists, mb] of [
+      [384, 100, 20],
+      [384, 1000, 273],
+      [1536, 100, 65],
+      [2000, 150, 86],
+    ]) {
+      expect(ivfflatMemoryMb(dimensions, lists)).toBe(mb);
     }
   });
 

@@ -2,7 +2,6 @@ import { CachingMetadataCatalog } from "../adapters/CachingMetadataCatalog.js";
 import { CachingStopWordsLoader } from "../adapters/CachingStopWordsLoader.js";
 import { CachingSynonymLoader } from "../adapters/CachingSynonymLoader.js";
 import { PostgresRagDatabase } from "../adapters/PostgresRagDatabase.js";
-import { DEFAULT_INDEX_PREFIX, DEFAULT_TABLE } from "../adapters/tableName.js";
 import { ConfigNotFoundError, ConfigValidationError, StoreError } from "../errors.js";
 import type {
   Normalizer,
@@ -14,9 +13,11 @@ import type {
 } from "../interfaces.js";
 import { RagIndexer } from "../RagIndexer.js";
 import { RagPipeline } from "../RagPipeline.js";
+import { resolveStoreTable } from "../stores/storeDdl.js";
 import { readFeatures, readStore } from "../stores/storeRows.js";
 import { buildProviders, type ProviderBuilder, type SegmenterContext } from "./buildProviders.js";
 import { PipelineConfigStore } from "./PipelineConfigStore.js";
+import { PromiseCache } from "./promiseCache.js";
 import type { ProviderRegistry } from "./registry.js";
 import type {
   ConnectionSource,
@@ -26,6 +27,7 @@ import type {
   ProviderRef,
   StoreRecord,
 } from "./types.js";
+import { checkStoreRules, validateConfig } from "./validateConfig.js";
 
 const DEFAULT_CACHE_TTL_MS = 30_000;
 
@@ -44,12 +46,6 @@ export interface PipelineFactoryConfig {
   stopWords?: StopWordsProvider;
   /** Replaces the built-in per-tenant synonym loader. */
   synonyms?: SynonymProvider;
-  /** @internal Test seam for the config and store readers. Not part of the public API. */
-  delegates?: {
-    configs?: Pick<PipelineConfigStore, "get">;
-    readStore?: typeof readStore;
-    readFeatures?: typeof readFeatures;
-  };
 }
 
 export interface LoadedPipeline {
@@ -60,118 +56,93 @@ export interface LoadedPipeline {
   store: StoreRecord;
 }
 
-/** Promises by key, kept while pending and then for `ttlMs`. A rejection is never kept. */
-class PromiseCache<T> {
-  private entries = new Map<string, { promise: Promise<T>; loadedAt?: number }>();
-
-  constructor(private readonly ttlMs: number) {}
-
-  get(key: string, load: () => Promise<T>): Promise<T> {
-    const cached = this.entries.get(key);
-    if (cached) {
-      const { loadedAt } = cached;
-      if (loadedAt === undefined || Date.now() - loadedAt < this.ttlMs) return cached.promise;
-    }
-    const entry: { promise: Promise<T>; loadedAt?: number } = { promise: load() };
-    this.entries.set(key, entry);
-    entry.promise.then(
-      () => {
-        entry.loadedAt = Date.now();
-      },
-      () => {
-        if (this.entries.get(key) === entry) this.entries.delete(key);
-      },
-    );
-    return entry.promise;
-  }
-
-  /** Drop matching entries. A pending load still resolves for its callers but is not cached. */
-  delete(matches: (key: string) => boolean): void {
-    for (const key of this.entries.keys()) {
-      if (matches(key)) this.entries.delete(key);
-    }
-  }
-}
-
 /** Builds the indexer and search pipeline a tenant's saved config describes. */
 export class PipelineFactory {
-  private readonly configs: Pick<PipelineConfigStore, "get">;
+  private readonly configs: PipelineConfigStore;
   private readonly providers: ProviderBuilder;
   private readonly active: PromiseCache<PipelineConfigVersion>;
   /** Saved versions never change, so they are kept until invalidated. */
-  private readonly versions = new PromiseCache<PipelineConfigVersion>(Number.POSITIVE_INFINITY);
+  private readonly versions: PromiseCache<PipelineConfigVersion>;
   private readonly stores: PromiseCache<{ store: StoreRecord; cjk: boolean }>;
-  private readonly pipelines = new Map<
-    string,
-    { signature: string; promise: Promise<LoadedPipeline> }
-  >();
+  /** Tagged with the store row each was built from. */
+  private readonly pipelines: PromiseCache<LoadedPipeline>;
   /** The version each (tenant, name) last loaded as the active one. */
   private readonly lastActive = new Map<string, number>();
-  /** Bumped by invalidate so a load already in flight does not cache its pipeline. */
-  private epoch = 0;
   private warnedAsyncNormalizer = false;
 
-  constructor(private readonly config: PipelineFactoryConfig) {
+  /** `internals` is for tests: `pendingMs` shortens how long a pending load is shared. */
+  constructor(
+    private readonly config: PipelineFactoryConfig,
+    internals: { pendingMs?: number } = {},
+  ) {
     const ttlMs = config.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
-    this.active = new PromiseCache(ttlMs);
-    this.stores = new PromiseCache(ttlMs);
-    this.providers = buildProviders(config);
-    this.configs = config.delegates?.configs ?? new PipelineConfigStore(config);
+    const { pendingMs } = internals;
+    this.active = new PromiseCache(ttlMs, pendingMs);
+    this.versions = new PromiseCache(Number.POSITIVE_INFINITY, pendingMs);
+    this.stores = new PromiseCache(ttlMs, pendingMs);
+    this.pipelines = new PromiseCache(Number.POSITIVE_INFINITY, pendingMs);
+    const { registry, connections, logger } = config;
+    this.providers = buildProviders({ registry, connections, logger, pendingMs });
+    this.configs = new PipelineConfigStore(config);
   }
 
-  /** The active version's pipeline, or that of `options.version` (a draft, or a loading store). */
+  /**
+   * The active version's pipeline, or that of `options.version` (a draft, or a loading store).
+   * `fresh` reads the config and store rows from the database instead of the cache, so that a
+   * write made right after an activation in another process reaches the new store.
+   */
   async load(
     tenantId: string,
     name: string,
-    options: { version?: number } = {},
+    options: { version?: number; fresh?: boolean } = {},
   ): Promise<LoadedPipeline> {
-    const { version } = options;
-    const { epoch } = this;
+    const { version, fresh = false } = options;
     const fetch = async () => {
       const found = await this.configs.get(tenantId, name, version);
       if (!found) throw new ConfigNotFoundError(tenantId, name, version);
       return found;
     };
-    const saved = await (version === undefined
-      ? this.active.get(JSON.stringify([tenantId, name]), fetch)
-      : this.versions.get(JSON.stringify([tenantId, name, version]), fetch));
+    const configCache = version === undefined ? this.active : this.versions;
+    const configKey = JSON.stringify(
+      version === undefined ? [tenantId, name] : [tenantId, name, version],
+    );
+    const configLoad = fresh
+      ? configCache.refresh(configKey, fetch)
+      : configCache.get(configKey, fetch);
+    const saved = await configLoad;
 
     // A row saved by a later library version could mean something this one would get wrong.
     if (saved.config.schemaVersion !== 1) {
       throw new ConfigValidationError([{ path: "schemaVersion", message: "must be one of: 1" }]);
     }
-    let state = await this.readStoreState(tenantId, saved.config.store);
+    const storeKey = this.storeKey(tenantId, saved.config.store);
+    let storeLoad = this.readStoreState(tenantId, saved.config.store, fresh);
+    let state = await storeLoad;
     // An active version's store was ready at activation, so a cached "loading" row is out of date.
     if (version === undefined && state.store.status !== "ready") {
-      this.stores.delete((key) => key === this.storeKey(tenantId, saved.config.store));
-      state = await this.readStoreState(tenantId, saved.config.store);
+      storeLoad = this.readStoreState(tenantId, saved.config.store, true);
+      state = await storeLoad;
     }
     const { store, cjk } = state;
     if (version === undefined && store.status !== "ready") {
       throw new StoreError(store.name, "is still loading");
     }
 
-    if (version === undefined && epoch === this.epoch) {
-      this.dropSuperseded(tenantId, name, saved.version);
-    }
+    // A load that was replaced or invalidated while it ran must not overwrite what came after it.
+    const current =
+      configCache.holds(configKey, configLoad) && this.stores.holds(storeKey, storeLoad);
+    if (version === undefined && current) this.dropSuperseded(tenantId, name, saved.version);
 
-    // The signature rebuilds the pipeline once a re-read store row differs.
+    // The tag rebuilds the pipeline once a re-read store row differs.
     const key = JSON.stringify([tenantId, name, saved.version]);
     const signature = JSON.stringify([store, cjk]);
-    const cached = this.pipelines.get(key);
-    if (cached?.signature === signature) return cached.promise;
-    const entry = { signature, promise: this.build(tenantId, saved, store, cjk) };
-    if (epoch !== this.epoch) return entry.promise;
-    this.pipelines.set(key, entry);
-    entry.promise.catch(() => {
-      if (this.pipelines.get(key) === entry) this.pipelines.delete(key);
-    });
-    return entry.promise;
+    const build = () => this.build(tenantId, saved, store, cjk);
+    if (current) return this.pipelines.get(key, build, signature);
+    return this.pipelines.peek(key, signature) ?? build();
   }
 
   /** Forget cached rows and pipelines: all of them, a tenant's, or one config's. */
   invalidate(tenantId?: string, name?: string): void {
-    this.epoch++;
     const matches = (key: string) => {
       if (tenantId === undefined) return true;
       const [tenant, config] = JSON.parse(key) as string[];
@@ -179,10 +150,9 @@ export class PipelineFactory {
     };
     this.active.delete(matches);
     this.versions.delete(matches);
-    for (const map of [this.pipelines, this.lastActive]) {
-      for (const key of map.keys()) {
-        if (matches(key)) map.delete(key);
-      }
+    this.pipelines.delete(matches);
+    for (const key of this.lastActive.keys()) {
+      if (matches(key)) this.lastActive.delete(key);
     }
     this.stores.delete(() => true);
     // Provider instances are shared by tenants; only a full reset re-resolves connections.
@@ -194,7 +164,8 @@ export class PipelineFactory {
     const key = JSON.stringify([tenantId, name]);
     const previous = this.lastActive.get(key);
     if (previous !== undefined && previous !== active) {
-      this.pipelines.delete(JSON.stringify([tenantId, name, previous]));
+      const old = JSON.stringify([tenantId, name, previous]);
+      this.pipelines.delete((cached) => cached === old);
     }
     this.lastActive.set(key, active);
   }
@@ -210,15 +181,16 @@ export class PipelineFactory {
     return JSON.stringify([scope, name]);
   }
 
-  private readStoreState(tenantId: string, name: string) {
-    return this.stores.get(this.storeKey(tenantId, name), () =>
+  private readStoreState(tenantId: string, name: string, fresh: boolean) {
+    const read = () =>
       this.txProvider(tenantId).withConnection(async (client) => {
-        const store = await (this.config.delegates?.readStore ?? readStore)(client, name);
+        const store = await readStore(client, name);
         if (!store) throw new StoreError(name, "does not exist");
-        const features = await (this.config.delegates?.readFeatures ?? readFeatures)(client);
+        const features = await readFeatures(client);
         return { store, cjk: features.cjk };
-      }),
-    );
+      });
+    const key = this.storeKey(tenantId, name);
+    return fresh ? this.stores.refresh(key, read) : this.stores.get(key, read);
   }
 
   private async build(
@@ -227,9 +199,11 @@ export class PipelineFactory {
     store: StoreRecord,
     cjk: boolean,
   ): Promise<LoadedPipeline> {
-    const { config } = saved;
+    const { registry, logger, tracer, manageTransaction } = this.config;
+    // A row may not come from `save()`, so it is checked here, once per built pipeline.
+    const config = validateConfig(saved.config, registry);
+    checkStoreRules(config, registry, store);
     const { search } = config;
-    const { logger, tracer, manageTransaction } = this.config;
     const create = <K extends ProviderKind>(
       kind: K,
       ref: ProviderRef | undefined,
@@ -266,11 +240,10 @@ export class PipelineFactory {
     ]);
 
     const txProvider = this.txProvider(tenantId);
-    const isDefault = store.name === "default";
-    const table = isDefault ? DEFAULT_TABLE : store.tableName;
+    const { table, indexPrefix } = resolveStoreTable(store.name);
     const db = new PostgresRagDatabase(txProvider, {
       table,
-      indexPrefix: isDefault ? DEFAULT_INDEX_PREFIX : `rs_${store.name}_`,
+      indexPrefix,
       cjk,
       fts,
       ivfflatProbes: config.database?.ivfflatProbes,

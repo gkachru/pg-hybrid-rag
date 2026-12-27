@@ -11,10 +11,7 @@ const DDL_PATH = "../src/stores/storeDdl.js";
 const realDdl = { ...(await import("../src/stores/storeDdl.js")) };
 if (!REAL) {
   mock.module(DDL_PATH, () => ({
-    storeTable: (name: string) =>
-      name === "default"
-        ? { table: "rag_documents", indexPrefix: "idx_rag_" }
-        : { table: `rag_documents_${name}`, indexPrefix: `rs_${name}_` },
+    ...realDdl,
     buildCreateDdl: (name: string, dimensions: number) => [
       `CREATE TABLE rag_documents_${name} (embedding vector(${dimensions}))`,
     ],
@@ -96,10 +93,18 @@ function setup(
     features?: Partial<Record<"rls" | "force_rls" | "cjk" | "bm25" | "vectorchord", boolean>>;
     manageTransaction?: boolean;
     grantTo?: string[];
+    owned?: boolean;
+    /** maintenance_work_mem in kB. */
+    workMemKb?: number;
+    /** Runs before each statement, to change `features` mid-way. */
+    onQuery?: (sql: string, features: Record<string, boolean>) => void;
+    /** UPDATE rag_stores matches no row, as under RLS for a role that does not own it. */
+    updatesNothing?: boolean;
   } = {},
 ) {
   const rows = new Map<string, Row>();
   const log: string[] = [];
+  const calls: Array<{ sql: string; params: unknown[] }> = [];
   const features = {
     rls: false,
     force_rls: false,
@@ -112,6 +117,8 @@ function setup(
   const client: SqlClient = {
     query: async <T>(sql: string, params: unknown[]): Promise<T[]> => {
       log.push(sql);
+      calls.push({ sql, params });
+      opts.onQuery?.(sql, features);
       if (opts.failOn && sql.includes(opts.failOn)) throw new Error("ddl failed");
       const out = (r: unknown[]) => r as T[];
       if (sql.includes("FROM rag_stores")) {
@@ -119,7 +126,9 @@ function setup(
         // JSONB does not keep key order
         return out(row ? [{ ...row, config: reverseKeys(row.config) }] : []);
       }
-      if (sql.includes("relrowsecurity")) return out([features]);
+      if (sql.includes("relrowsecurity")) return out([{ ...features }]);
+      if (sql.includes("pg_has_role")) return out([{ owned: opts.owned ?? true }]);
+      if (sql.includes("pg_settings")) return out([{ setting: String(opts.workMemKb ?? 65536) }]);
       if (sql.includes("AS table_exists")) {
         return out([{ table_exists: opts.tables?.includes(params[0] as string) ?? false }]);
       }
@@ -144,9 +153,11 @@ function setup(
         });
       }
       if (sql.startsWith("UPDATE rag_stores")) {
+        if (opts.updatesNothing) return [];
         const row = rows.get(params[0] as string) as Row;
         if (sql.includes("status")) row.status = "ready";
         else row.config = JSON.parse(params[1] as string);
+        return out([{ name: row.name }]);
       }
       return [];
     },
@@ -158,8 +169,23 @@ function setup(
     grantTo: opts.grantTo,
     manageTransaction: opts.manageTransaction,
   });
-  return { manager, client, log, rows, state };
+  /** The values passed to set_config, by setting. */
+  const settings = () =>
+    Object.fromEntries(
+      calls
+        .filter((c) => c.sql === "SELECT set_config($1, $2, true)")
+        .map((c) => c.params as [string, string]),
+    );
+  return { manager, client, log, calls, rows, state, settings };
 }
+
+const errorOf = (promise: Promise<unknown>): Promise<Error> =>
+  promise.then(
+    () => {
+      throw new Error("expected a rejection");
+    },
+    (err: Error) => err,
+  );
 
 const at = (log: string[], part: string) => log.findIndex((s) => s.includes(part));
 
@@ -231,10 +257,11 @@ describe("StoreManager.create", () => {
       status: "loading",
       schemaVersion: 1,
     });
-    expect(s.log[0]).toBe("BEGIN");
-    expect(s.log[1]).toContain("pg_advisory_xact_lock(hashtext($1))");
-    expect(at(s.log, "FROM rag_stores")).toBe(2);
-    expect(at(s.log, "CREATE TABLE rag_documents_e5")).toBeGreaterThan(2);
+    // The isolation level must be set before anything takes a snapshot
+    expect(s.log.slice(0, 2)).toEqual(["BEGIN", "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"]);
+    expect(s.log[2]).toContain("pg_advisory_xact_lock(hashtext($1))");
+    expect(at(s.log, "FROM rag_stores")).toBe(3);
+    expect(at(s.log, "CREATE TABLE rag_documents_e5")).toBeGreaterThan(3);
     expect(at(s.log, "INSERT INTO rag_stores")).toBeGreaterThan(at(s.log, "CREATE TABLE"));
     expect(s.log.at(-1)).toBe("COMMIT");
   });
@@ -256,6 +283,32 @@ describe("StoreManager.create", () => {
     ).rejects.toThrow(StoreError);
   });
 
+  it("names the fields that differ, never their values", async () => {
+    const s = setup();
+    await s.manager.create({ ...def, normalizer: { type: "language" } });
+    const options = { ...embedder.options, model: "FAKEKEY-model" };
+    const { message } = await errorOf(
+      s.manager.create({ ...def, dimensions: 768, embedder: { ...embedder, options } }),
+    );
+    for (const field of ["dimensions", "embedder.options.model", "normalizer"]) {
+      expect(message).toContain(field);
+    }
+    expect(message).not.toContain("queryPrefix");
+    expect(message).not.toContain("FAKEKEY-model");
+    expect(message).not.toContain("update()");
+  });
+
+  it("suggests update() when it can make the change", async () => {
+    const s = setup();
+    await s.manager.create(def);
+    const next = { ...embedder, connection: "FAKEKEY-gpu" };
+    const { message } = await errorOf(s.manager.create({ ...def, embedder: next }));
+    expect(message).toContain("embedder.connection");
+    expect(message).toContain("update()");
+    expect(message).not.toContain("FAKEKEY-gpu");
+    expect((await s.manager.update("e5", { embedder: next })).providers.embedder).toEqual(next);
+  });
+
   it("refuses a table that exists without a row", async () => {
     const s = setup({ tables: ["rag_documents_e5"] });
     await expect(s.manager.create(def)).rejects.toThrow("already exists");
@@ -272,7 +325,7 @@ describe("StoreManager.create", () => {
   it("test_no_begin_when_unmanaged", async () => {
     const s = setup({ manageTransaction: false });
     await s.manager.create(def);
-    expect(s.log.some((q) => q === "BEGIN" || q === "COMMIT")).toBe(false);
+    expect(s.log.some((q) => /^(BEGIN|COMMIT|SET TRANSACTION)/.test(q))).toBe(false);
     expect(s.log[0]).toContain("pg_advisory_xact_lock");
   });
 
@@ -355,6 +408,12 @@ describe("StoreManager refuses keys and values that could store a secret", () =>
     await refusedRef({ ...embedder, connection: "" }, ["connection"]);
   });
 
+  it("test_connection_name_rule", async () => {
+    for (const connection of [`../${SECRET}`, `http://u:${SECRET}@gpu`, `${SECRET} x`]) {
+      await refusedRef({ ...embedder, connection }, ["connection"]);
+    }
+  });
+
   it("test_unknown_ref_key_refused", async () => {
     await refusedRef({ ...embedder, apiKey: SECRET }, ["apiKey"]);
     await refusedRef({ ...embedder, type: { apiKey: SECRET } }, ["type"]);
@@ -382,13 +441,27 @@ describe("StoreManager.finalize", () => {
     await s.manager.create(def);
     s.log.length = 0;
     expect((await s.manager.finalize("e5")).status).toBe("ready");
-    expect(s.log[1]).toContain("pg_advisory_xact_lock");
+    expect(s.log[2]).toContain("pg_advisory_xact_lock");
     expect(at(s.log, "ANALYZE rag_documents_e5")).toBeLessThan(at(s.log, "reltuples"));
     expect(s.log.join("\n")).toMatch(/lists\s*=\s*100\b/);
     expect(s.log.join("\n").toLowerCase()).not.toContain("count(");
     s.log.length = 0;
     expect((await s.manager.finalize("e5")).status).toBe("ready");
     expect(at(s.log, "CREATE INDEX")).toBe(-1);
+  });
+
+  it("flushes the GIN pending lists between the vector index and ready", async () => {
+    const s = setup({
+      onQuery: (sql, features) => {
+        if (sql.includes("USING ivfflat")) features.vectorchord = true;
+      },
+    });
+    await s.manager.create(def);
+    await s.manager.finalize("e5");
+    const flush = at(s.log, "gin_clean_pending_list");
+    expect(flush).toBeGreaterThan(at(s.log, "USING vchordrq"));
+    expect(flush).toBeLessThan(at(s.log, "status = 'ready'"));
+    expect(s.calls[flush]?.params).toEqual(["rag_documents_e5"]);
   });
 
   it("test_finalize_empty_refused", async () => {
@@ -409,6 +482,90 @@ describe("StoreManager.finalize", () => {
     expect(s.log).toEqual([]);
   });
 
+  it("raises maintenance_work_mem and lifts statement_timeout for the transaction", async () => {
+    const s = setup({ reltuples: 10_500 });
+    await s.manager.create({ ...def, dimensions: 1536 });
+    await s.manager.finalize("e5");
+    // pgvector asks for 65 MB here
+    expect(s.settings()).toEqual({ statement_timeout: "0", maintenance_work_mem: "65MB" });
+    expect(at(s.log, "ANALYZE")).toBeGreaterThan(at(s.log, "set_config"));
+    expect(s.log.findLastIndex((q) => q.includes("set_config"))).toBeLessThan(
+      at(s.log, "USING ivfflat"),
+    );
+  });
+
+  it("never lowers maintenance_work_mem", async () => {
+    for (const options of [{}, { maintenanceWorkMemMb: 128 }]) {
+      const s = setup({ reltuples: 10_500, workMemKb: 262_144 });
+      await s.manager.create({ ...def, dimensions: 1536 });
+      await s.manager.finalize("e5", options);
+      expect(s.settings()).not.toHaveProperty("maintenance_work_mem");
+    }
+  });
+
+  it("asks before a build that needs more than 1024 MB", async () => {
+    const big = { reltuples: 5_000_000 };
+    const s = setup(big);
+    await s.manager.create(def);
+    const err = await errorOf(s.manager.finalize("e5"));
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err.message).toContain("maintenanceWorkMemMb");
+    const needed = Number(err.message.match(/(\d+) MB/)?.[1]);
+    expect(needed).toBeGreaterThan(1024);
+    // The vector index, not the ordinary ones create() builds
+    expect(at(s.log, "USING ivfflat")).toBe(-1);
+
+    await s.manager.finalize("e5", { maintenanceWorkMemMb: needed });
+    expect(s.settings().maintenance_work_mem).toBe(`${needed}MB`);
+
+    // No question to ask when the server already allows it, or when VectorChord builds the index
+    for (const opts of [{ workMemKb: needed * 1024 }, { features: { vectorchord: true } }]) {
+      const other = setup({ ...big, ...opts });
+      await other.manager.create(def);
+      expect((await other.manager.finalize("e5")).status).toBe("ready");
+    }
+  });
+
+  it("validates maintenanceWorkMemMb before SQL", async () => {
+    const s = setup();
+    for (const maintenanceWorkMemMb of [0, -1, 1.5, Number.NaN]) {
+      await expect(s.manager.finalize("e5", { maintenanceWorkMemMb })).rejects.toThrow(StoreError);
+    }
+    expect(s.log).toEqual([]);
+  });
+
+  it("checks that the role owns the table before it counts rows", async () => {
+    const s = setup({ owned: false, reltuples: 0 });
+    await s.manager.create(def);
+    await expect(s.manager.finalize("e5")).rejects.toThrow("does not own");
+    expect(at(s.log, "ANALYZE")).toBe(-1);
+  });
+
+  it("builds vchordrq too when VectorChord was enabled during the build", async () => {
+    const s = setup({
+      onQuery: (sql, features) => {
+        if (sql.includes("USING ivfflat")) features.vectorchord = true;
+      },
+    });
+    await s.manager.create(def);
+    await s.manager.finalize("e5");
+    const vchordrq = at(s.log, "USING vchordrq");
+    expect(vchordrq).toBeGreaterThan(at(s.log, "USING ivfflat"));
+    expect(at(s.log, "DROP INDEX IF EXISTS rs_e5_embedding_ivfflat")).toBeGreaterThan(vchordrq);
+    // Under the lock the store sync takes, so either it or finalize() sees the new feature
+    expect(s.log.findLastIndex((q) => q.includes("pg_advisory_xact_lock_shared"))).toBeLessThan(
+      vchordrq,
+    );
+  });
+
+  it("fails when its row cannot be written", async () => {
+    const s = setup({ updatesNothing: true });
+    await s.manager.create(def);
+    await expect(s.manager.finalize("e5")).rejects.toThrow("cannot write rag_stores");
+    await expect(s.manager.update("e5", { embedder })).rejects.toThrow("cannot write rag_stores");
+    expect(s.log.at(-1)).toBe("ROLLBACK");
+  });
+
   it("throws for an unknown store", async () => {
     await expect(setup().manager.finalize("nope")).rejects.toThrow("does not exist");
   });
@@ -419,7 +576,7 @@ describe("StoreManager.adopt", () => {
     const s = setup({ grantTo: ["app_role"] });
     const record = await s.manager.adopt({ dimensions: 384, embedder });
     expect(record).toMatchObject({ name: "default", tableName: "rag_documents", status: "ready" });
-    expect(s.log[1]).toContain("pg_advisory_xact_lock");
+    expect(s.log[2]).toContain("pg_advisory_xact_lock");
     expect(s.log).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON rag_documents TO "app_role"');
     expect(await s.manager.adopt({ dimensions: 384, embedder })).toEqual(record);
     expect(at(s.log, "CREATE TABLE")).toBe(-1);

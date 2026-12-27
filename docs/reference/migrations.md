@@ -1,6 +1,6 @@
 # Migrations
 
-This page specifies `ragMigrate`, its options, how it tracks and applies the SQL files shipped in the package's `sql/` directory, and what each migration (001-026) does.
+This page specifies `ragMigrate`, its options, how it tracks and applies the SQL files shipped in the package's `sql/` directory, and what each migration (001-027) does.
 
 ```ts
 import { createRequire } from "node:module";
@@ -59,7 +59,7 @@ With a bare `SqlClient`, retrying a partly applied file can fail, because not ev
 4. Drop optional files whose name contains `rls`, `cjk`, `vectorchord` or `textsearch` unless the matching option is `true`.
 5. Read the applied file names from `_rag_migrations` and skip those.
 6. For each remaining file: replace every `__EMBEDDING_DIM__` token with `embeddingDimensions`, split it into statements, run them (each with an empty parameter list), and insert the file name into `_rag_migrations`.
-7. If `025_pipeline_configs.sql` is applied, bring every table listed in [`rag_stores`](/reference/stores) other than `default` up to date: enable RLS first, then add missing CJK and BM25 indexes, and replace IVFFlat with `vchordrq` on `ready` stores when VectorChord is in use. Features are those `rag_documents` has. A failure makes `ragMigrate` reject. The step also runs, best effort, when a later migration file fails, and `ragMigrate` then rejects with the migration's error.
+7. If `025_pipeline_configs.sql` is applied, and `rag_documents` has RLS, first apply the 026 rules to `rag_pipeline_configs` and `rag_stores` where they are missing, even on a run without `rls`. Then bring every table listed in [`rag_stores`](/reference/stores) other than `default` up to date: enable RLS first, then add missing CJK and BM25 indexes, and replace IVFFlat with `vchordrq` on `ready` stores when VectorChord is in use. Features are those `rag_documents` has. A failure makes `ragMigrate` reject. The step also runs, best effort, when a later migration file fails, and `ragMigrate` then rejects with the migration's error.
 
 ### Idempotence
 
@@ -146,7 +146,8 @@ The extensions themselves (pgvector, pg_trgm and the optional ones) must be inst
 | `023_created_at_index.sql` | Always | Creates `idx_rag_source_created (tenant_id, source_type, created_at, id)` for keyset export (`RagExporter`) and age-based deletes (`deleteOlderThan`). |
 | `024_tenant_created_index.sql` | Always | Creates `idx_rag_tenant_created (tenant_id, created_at, id)` for keyset export with no `sourceTypes`. Adds one more B-tree maintained on every insert and delete. |
 | `025_pipeline_configs.sql` | Always | Creates `rag_stores`, `rag_pipeline_configs` and the partial unique index `idx_rag_pipeline_configs_active`. |
-| `026_pipeline_configs_rls.sql` | `rls` | Enables and forces row-level security on `rag_pipeline_configs`, with a tenant-isolation policy. |
+| `026_pipeline_configs_rls.sql` | `rls` | Enables and forces row-level security on `rag_pipeline_configs`, with a tenant-isolation policy. Enables row-level security on `rag_stores` with a read-only policy, so only its owner can write it. |
+| `027_trigger_language_cast.sql` | Always | Replaces the function `rag_documents_tsvector_trigger()` so that it calls `rag_fts_config()` with a `text` argument. Another function with that name and a `varchar` argument can then not run in its place. No rows are rewritten. |
 
 Notes:
 

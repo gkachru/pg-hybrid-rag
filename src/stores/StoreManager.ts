@@ -1,5 +1,5 @@
-import { withTransaction } from "../adapters/pgContext.js";
-import { assertIdentifier, DEFAULT_TABLE } from "../adapters/tableName.js";
+import { assertIdentifier } from "../adapters/tableName.js";
+import { checkProviderRef } from "../config/providerRef.js";
 import type { ProviderRegistry } from "../config/registry.js";
 import type { ProviderRef, StoreProviders, StoreRecord } from "../config/types.js";
 import { StoreError } from "../errors.js";
@@ -7,11 +7,17 @@ import type { RagLogger, SqlClient, TransactionProvider } from "../interfaces.js
 import {
   buildCreateDdl,
   buildVectorIndexDdl,
+  DEFAULT_STORE,
+  ivfflatMemoryMb,
+  LAYOUT_VERSION,
   listsForRows,
+  MAX_DIMENSIONS,
+  resolveStoreTable,
   STORES_LOCK,
+  storeLockKey,
   storeTable,
 } from "./storeDdl.js";
-import { readFeatures, readStore } from "./storeRows.js";
+import { lockedTransaction, readFeatures, readStore } from "./storeRows.js";
 
 export interface StoreDefinition extends StoreProviders {
   name: string;
@@ -30,12 +36,21 @@ export interface StoreManagerOptions {
   logger?: RagLogger;
 }
 
-const STORE_NAME = /^[a-z][a-z0-9_]{0,29}$/;
-const DEFAULT_STORE = "default";
-const SCHEMA_VERSION = 1;
-const MAX_DIMENSIONS = 2000;
+export interface FinalizeOptions {
+  /** ivfflat lists. Default: from the row count. */
+  lists?: number;
+  /** Build the index on a table without rows. Default false. */
+  allowEmpty?: boolean;
+  /**
+   * maintenance_work_mem for the index build, in MB. Default: what the ivfflat build needs, up to
+   * 1024. Applies to this transaction only, and never lowers the server's setting.
+   */
+  maintenanceWorkMemMb?: number;
+}
+
+/** finalize() asks before it uses more memory than this. */
+const MAX_AUTO_MEMORY_MB = 1024;
 const PROVIDER_KEYS = ["embedder", "normalizer", "segmenter"] as const;
-const REF_KEYS = ["type", "connection", "options"];
 const ADOPT_KEYS = ["dimensions", ...PROVIDER_KEYS];
 const CREATE_KEYS = ["name", ...ADOPT_KEYS];
 
@@ -63,12 +78,7 @@ export class StoreManager {
   async create(def: StoreDefinition): Promise<StoreRecord> {
     const { name, dimensions } = def;
     refuseUnknownKeys(name, def, CREATE_KEYS);
-    if (!STORE_NAME.test(name) || name === DEFAULT_STORE) {
-      throw new StoreError(
-        name,
-        `name must match ${STORE_NAME.source} and not be "${DEFAULT_STORE}"`,
-      );
-    }
+    const { table } = storeTable(name);
     if (!Number.isInteger(dimensions) || dimensions < 1 || dimensions > MAX_DIMENSIONS) {
       throw new StoreError(name, `dimensions must be an integer from 1 to ${MAX_DIMENSIONS}`);
     }
@@ -76,9 +86,8 @@ export class StoreManager {
 
     return this.locked(name, async (client) => {
       const existing = await readStore(client, name);
-      if (existing) return sameDefinition(existing, dimensions, providers);
+      if (existing) return this.sameDefinition(existing, dimensions, providers);
 
-      const { table } = storeTable(name);
       const [found] = await client.query("SELECT to_regclass($1) IS NOT NULL AS table_exists", [
         table,
       ]);
@@ -95,7 +104,7 @@ export class StoreManager {
         dimensions,
         providers,
         status: "loading",
-        schemaVersion: SCHEMA_VERSION,
+        schemaVersion: LAYOUT_VERSION,
       });
     });
   }
@@ -105,18 +114,19 @@ export class StoreManager {
     const { dimensions } = def;
     refuseUnknownKeys(DEFAULT_STORE, def, ADOPT_KEYS);
     const providers = this.parseProviders(DEFAULT_STORE, def);
+    const { table } = resolveStoreTable(DEFAULT_STORE);
 
     return this.locked(DEFAULT_STORE, async (client) => {
       const existing = await readStore(client, DEFAULT_STORE);
-      if (existing) return sameDefinition(existing, dimensions, providers);
+      if (existing) return this.sameDefinition(existing, dimensions, providers);
 
       // pgvector keeps the vector size in atttypmod
       const [column] = await client.query(
         "SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'embedding' AND NOT attisdropped",
-        [DEFAULT_TABLE],
+        [table],
       );
       if (!column) {
-        throw new StoreError(DEFAULT_STORE, `table ${DEFAULT_TABLE} has no embedding column`);
+        throw new StoreError(DEFAULT_STORE, `table ${table} has no embedding column`);
       }
       if (Number(column.atttypmod) !== dimensions) {
         throw new StoreError(
@@ -126,23 +136,23 @@ export class StoreManager {
       }
       return this.register(client, {
         name: DEFAULT_STORE,
-        tableName: DEFAULT_TABLE,
+        tableName: table,
         dimensions,
         providers,
         status: "ready",
-        schemaVersion: SCHEMA_VERSION,
+        schemaVersion: LAYOUT_VERSION,
       });
     });
   }
 
   /** Builds the vector index and marks the store ready. Blocks writes to this store only. */
-  async finalize(
-    name: string,
-    options: { lists?: number; allowEmpty?: boolean } = {},
-  ): Promise<StoreRecord> {
-    const { lists, allowEmpty } = options;
-    if (lists !== undefined && (!Number.isInteger(lists) || lists < 1)) {
-      throw new StoreError(name, "lists must be a positive integer");
+  async finalize(name: string, options: FinalizeOptions = {}): Promise<StoreRecord> {
+    const { allowEmpty, maintenanceWorkMemMb } = options;
+    for (const key of ["lists", "maintenanceWorkMemMb"] as const) {
+      const value = options[key];
+      if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+        throw new StoreError(name, `${key} must be a positive integer`);
+      }
     }
     return this.locked(name, async (client) => {
       const store = await requireStore(client, name);
@@ -150,6 +160,16 @@ export class StoreManager {
 
       const target = storeTable(name);
       const table = assertIdentifier(target.table);
+      // ANALYZE only warns when it skips another role's table, which would then look empty
+      const [owner] = await client.query(
+        "SELECT pg_has_role(current_user, relowner, 'USAGE') AS owned FROM pg_class WHERE oid = to_regclass($1)",
+        [table],
+      );
+      if (!owner) throw new StoreError(name, `table ${table} does not exist`);
+      if (owner.owned !== true) {
+        throw new StoreError(name, `the current role does not own table ${table}`);
+      }
+      await setLocal(client, "statement_timeout", "0");
       // Row count from statistics: with forced RLS a count would see no rows
       await client.query(`ANALYZE ${table}`, []);
       const [stats] = await client.query(
@@ -162,11 +182,30 @@ export class StoreManager {
       }
       const features = await readFeatures(client);
       this.logger?.info({ store: name, rows }, "Building store vector index");
-      await run(client, buildVectorIndexDdl(target, features, lists ?? listsForRows(rows)));
+      const lists = options.lists ?? listsForRows(rows);
+      const neededMb = features.vectorchord ? 0 : ivfflatMemoryMb(store.dimensions, lists);
+      await raiseMaintenanceMemory(client, name, neededMb, maintenanceWorkMemMb);
+      await run(client, buildVectorIndexDdl(target, features, lists));
+
+      // The store sync skips a store that is still loading, so a ragMigrate that enabled
+      // VectorChord during the build has left the swap to us
+      await client.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", [STORES_LOCK]);
+      const latest = await readFeatures(client);
+      if (latest.vectorchord && !features.vectorchord) {
+        await run(client, buildVectorIndexDdl(target, latest, lists));
+        const ivfflat = assertIdentifier(`${target.indexPrefix}embedding_ivfflat`);
+        await run(client, [`DROP INDEX IF EXISTS ${ivfflat}`]);
+      }
+      // ANALYZE keeps the pending lists of a bulk load, and they make the planner skip GIN indexes
       await client.query(
-        "UPDATE rag_stores SET status = 'ready', updated_at = NOW() WHERE name = $1",
+        "SELECT gin_clean_pending_list(i.indexrelid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE i.indrelid = to_regclass($1) AND a.amname = 'gin'",
+        [table],
+      );
+      const updated = await client.query(
+        "UPDATE rag_stores SET status = 'ready', updated_at = NOW() WHERE name = $1 RETURNING name",
         [name],
       );
+      assertUpdated(name, updated);
       return { ...store, status: "ready" };
     });
   }
@@ -207,10 +246,11 @@ export class StoreManager {
         merged[key] = next;
       }
       const config = JSON.stringify(merged);
-      await client.query(
-        "UPDATE rag_stores SET config = $2::text::jsonb, updated_at = NOW() WHERE name = $1",
+      const updated = await client.query(
+        "UPDATE rag_stores SET config = $2::text::jsonb, updated_at = NOW() WHERE name = $1 RETURNING name",
         [name, config],
       );
+      assertUpdated(name, updated);
       return { ...store, providers: JSON.parse(config) as StoreProviders };
     });
   }
@@ -219,13 +259,19 @@ export class StoreManager {
     return this.txProvider.withConnection((client) => readStore(client, name));
   }
 
+  // Refs are stored in rag_stores.config, which grantTo roles can read: an unexpected key could
+  // hold a secret. Messages name kinds, keys and paths, never values.
   private parseRef(store: string, kind: (typeof PROVIDER_KEYS)[number], ref: ProviderRef): void {
-    assertRefShape(store, kind, ref);
-    const definition = this.registry.get(kind, ref.type);
-    if (definition.requiresConnection && !ref.connection) {
-      throw new StoreError(store, `${kind} "${ref.type}" requires a connection`);
+    const problems = checkProviderRef(this.registry, kind, ref);
+    if (problems.length === 0) return;
+    // A ref whose only fault is an unregistered type throws UnknownProviderError.
+    if (problems.every(({ path }) => path === "type") && typeof ref.type === "string" && ref.type) {
+      this.registry.get(kind, ref.type);
     }
-    definition.parse(ref.options ?? {});
+    const reasons = problems.map(
+      ({ path, message }) => `${path ? `${kind}.${path}` : kind}: ${message}`,
+    );
+    throw new StoreError(store, reasons.join("; "));
   }
 
   /** Validates every ref and returns them as they will be stored. */
@@ -244,12 +290,40 @@ export class StoreManager {
 
   private locked<T>(name: string, fn: (client: SqlClient) => Promise<T>): Promise<T> {
     return this.txProvider.withConnection((client) =>
-      withTransaction(client, this.manageTransaction, async () => {
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-          `pg-hybrid-rag:store:${name}`,
-        ]);
-        return fn(client);
-      }),
+      lockedTransaction(client, this.manageTransaction, storeLockKey(name), () => fn(client)),
+    );
+  }
+
+  /** Returns the existing store when the definition matches it, else throws naming what differs. */
+  private sameDefinition(
+    existing: StoreRecord,
+    dimensions: number,
+    providers: StoreProviders,
+  ): StoreRecord {
+    const fixed = existing.dimensions === dimensions ? [] : ["dimensions"];
+    const updatable: string[] = [];
+    for (const key of PROVIDER_KEYS) {
+      const current = existing.providers[key];
+      const next = providers[key];
+      if (!current && !next) continue;
+      if (!current || !next) {
+        fixed.push(key);
+      } else if (current.type !== next.type) {
+        fixed.push(`${key}.type`);
+      } else {
+        if (current.connection !== next.connection) updatable.push(`${key}.connection`);
+        const data = this.registry.dataOptionsChanged(key, current, next);
+        for (const option of Object.keys({ ...current.options, ...next.options })) {
+          if (deepEqual(current.options?.[option], next.options?.[option])) continue;
+          (data.includes(option) ? fixed : updatable).push(`${key}.options.${option}`);
+        }
+      }
+    }
+    if (fixed.length + updatable.length === 0) return existing;
+    const hint = fixed.length === 0 ? "; change it with update()" : "";
+    throw new StoreError(
+      existing.name,
+      `already exists with a different definition: ${[...fixed, ...updatable].join(", ")}${hint}`,
     );
   }
 
@@ -276,33 +350,10 @@ export class StoreManager {
   }
 }
 
-// Refs are stored in rag_stores.config, which grantTo roles can read: an unexpected key could
-// hold a secret. Messages name keys only, never values.
-function assertRefShape(store: string, kind: string, ref: unknown): void {
-  if (!isPlainObject(ref)) throw new StoreError(store, `${kind} must be an object`);
-  refuseUnknownKeys(store, ref, REF_KEYS, `${kind}.`);
-  const { type, connection, options } = ref;
-  if (typeof type !== "string" || type === "") {
-    throw new StoreError(store, `${kind}.type must be a non-empty string`);
-  }
-  if (connection !== undefined && (typeof connection !== "string" || connection === "")) {
-    throw new StoreError(store, `${kind}.connection must be a non-empty string`);
-  }
-  if (options !== undefined && !isPlainObject(options)) {
-    throw new StoreError(store, `${kind}.options must be an object`);
-  }
-}
-
-function refuseUnknownKeys(store: string, value: object, known: string[], prefix = ""): void {
+/** An unknown key could hold a secret. The message names the key, never its value. */
+function refuseUnknownKeys(store: string, value: object, known: string[]): void {
   const unknown = Object.keys(value).find((key) => !known.includes(key));
-  if (unknown !== undefined) throw new StoreError(store, `${prefix}${unknown}: unknown key`);
-}
-
-/** JSON objects only: arrays and class instances are not accepted. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (unknown !== undefined) throw new StoreError(store, `${unknown}: unknown key`);
 }
 
 async function run(client: SqlClient, statements: string[]): Promise<void> {
@@ -315,16 +366,37 @@ async function requireStore(client: SqlClient, name: string): Promise<StoreRecor
   return store;
 }
 
-/** Returns the existing store when the definition matches it, else throws. */
-function sameDefinition(
-  existing: StoreRecord,
-  dimensions: number,
-  providers: StoreProviders,
-): StoreRecord {
-  if (existing.dimensions !== dimensions || !deepEqual(existing.providers, providers)) {
-    throw new StoreError(existing.name, "already exists with a different definition");
+/** With RLS on rag_stores, an UPDATE by a role that does not own it matches no row. */
+function assertUpdated(store: string, rows: unknown[]): void {
+  if (rows.length === 0) throw new StoreError(store, "the current role cannot write rag_stores");
+}
+
+/** Sets a Postgres setting until the end of the transaction. */
+async function setLocal(client: SqlClient, setting: string, value: string): Promise<void> {
+  await client.query("SELECT set_config($1, $2, true)", [setting, value]);
+}
+
+/** Raises maintenance_work_mem to `overrideMb`, or else to the `neededMb` of the index build. */
+async function raiseMaintenanceMemory(
+  client: SqlClient,
+  store: string,
+  neededMb: number,
+  overrideMb?: number,
+): Promise<void> {
+  // pg_settings reports this one in kB
+  const [row] = await client.query(
+    "SELECT setting FROM pg_settings WHERE name = 'maintenance_work_mem'",
+    [],
+  );
+  const targetMb = overrideMb ?? neededMb;
+  if (targetMb * 1024 <= Number(row?.setting)) return;
+  if (overrideMb === undefined && neededMb > MAX_AUTO_MEMORY_MB) {
+    throw new StoreError(
+      store,
+      `the index build needs ${neededMb} MB of maintenance_work_mem; pass maintenanceWorkMemMb: ${neededMb} to allow it, or fewer lists`,
+    );
   }
-  return existing;
+  await setLocal(client, "maintenance_work_mem", `${targetMb}MB`);
 }
 
 /** Equality of JSON values that ignores key order (JSONB reorders keys). */

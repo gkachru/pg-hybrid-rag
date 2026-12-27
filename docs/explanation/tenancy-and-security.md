@@ -14,7 +14,7 @@ A typical service builds a pipeline per request, or caches one per tenant, and s
 
 The `WHERE tenant_id = $1` clauses are the first layer. They depend on the application passing the right tenant id. Row-level security (RLS) adds a check inside Postgres that holds even if application code is wrong.
 
-`ragMigrate({ rls: true })` applies policies to the four tenant tables. Each policy allows a row only when its `tenant_id` equals the `app.current_tenant_id` setting:
+`ragMigrate({ rls: true })` applies policies to the four tenant tables and to `rag_pipeline_configs`, and makes the shared `rag_stores` table writable only by its owner. Each tenant policy allows a row only when its `tenant_id` equals the `app.current_tenant_id` setting:
 
 ```sql
 USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)

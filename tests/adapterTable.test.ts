@@ -98,6 +98,13 @@ const methods: Array<[string, (db: PostgresRagDatabase) => Promise<unknown>]> = 
 
 const unsupported: FtsStrategy = { search: async () => [] };
 
+describe("core layering", () => {
+  test("test_interfaces_import_no_adapter", async () => {
+    const source = await Bun.file(new URL("../src/interfaces.ts", import.meta.url)).text();
+    expect(source).not.toMatch(/from "\.\/adapters\//);
+  });
+});
+
 describe("PostgresRagDatabase table option", () => {
   test("test_fts_unsupported_refused", () => {
     const { tx, connections } = capture();

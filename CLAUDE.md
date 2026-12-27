@@ -105,10 +105,12 @@ Three-way hybrid search fused via RRF:
 | `src/metadata/compileFilter.ts` | Compiles a validated filter to parameterized SQL (GIN-friendly `@>` containment where possible) |
 | `src/metadata/briefing.ts` | Renders the tenant catalog into a bounded prompt briefing for the filter model |
 | `src/adapters/CachingMetadataCatalog.ts` | Per-tenant catalog (observed + registered keys), TTL cache, `register`/`unregister`/`describe` |
-| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts` | Fetch-based `RerankerProvider`s (shared HTTP in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 32) |
+| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts` | Fetch-based `RerankerProvider`s (shared request logic in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 32) |
+| `src/adapters/httpClient.ts` | Shared by all HTTP adapters: timeout, retry, capped response bodies, errors without key/URL/`cause` |
 | `src/adapters/tableName.ts` | `rag_documents` defaults, `StoreTable`, `assertIdentifier` (required before any table/index name is inlined) |
 | `src/config/registry.ts`, `definitions.ts`, `parseOptions.ts` | Provider registry, built-in definitions (reject `apiKey`/`baseUrl` in options), option parsing |
 | `src/config/validateConfig.ts`, `PipelineConfigStore.ts` | Config validation (errors name the JSON path; includes `index.attributeLimits`, `search.filterLimits`), versioned storage and activation |
+| `src/config/providerRef.ts`, `promiseCache.ts` | Provider ref rules shared by configs and stores; cache that shares pending loads |
 | `src/config/PipelineFactory.ts`, `buildProviders.ts` | Builds indexer + pipeline from a stored config, with caching |
 | `src/stores/StoreManager.ts`, `storeDdl.ts`, `storeRows.ts` | Per-embedding-model tables: `create`/`finalize`/`adopt`/`update`; DDL generated in TS |
 | `src/stores/syncStores.ts` | `ragMigrate` step that applies newly enabled features to every store table (best effort after a failed migration too) |
@@ -127,9 +129,10 @@ Three-way hybrid search fused via RRF:
 | `src/adapters/pgContext.ts` | `PgContext`: shared transaction/GUC helpers for the `pg*` modules |
 | `src/adapters/vectorSql.ts`, `vectorOnlySql.ts`, `vectorRefSql.ts` | Pure SQL builders: hybrid vector leg, vector-only search, reference-based search |
 | `src/adapters/pgVectorSearch.ts`, `pgExport.ts`, `pgRetention.ts` | `PostgresRagDatabase` delegations for `vectorSearch`, `exportVectors`, `deleteOlderThan` (SQL in `exportSql.ts`, `retentionSql.ts`) |
-| `sql/025_pipeline_configs.sql` | `rag_stores` (shared, no RLS) and `rag_pipeline_configs` (one active version per tenant + name) |
-| `sql/026_pipeline_configs_rls.sql` | RLS + FORCE on `rag_pipeline_configs` (only with `rls`) |
-| `sql/001-026_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
+| `sql/025_pipeline_configs.sql` | `rag_stores` (shared by all tenants) and `rag_pipeline_configs` (one active version per tenant + name) |
+| `sql/026_pipeline_configs_rls.sql` | RLS + FORCE on `rag_pipeline_configs`; `rag_stores` readable by all, writable only by its owner (only with `rls`) |
+| `sql/027_trigger_language_cast.sql` | Trigger function passes `language::text` to `rag_fts_config()`; no backfill |
+| `sql/001-027_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
 
 ## Design patterns
 
@@ -151,7 +154,7 @@ Three-way hybrid search fused via RRF:
 - **Token-limit chunking** — Chunker accepts `{ tokenLimit }` and computes per-language char limits using heuristic chars-per-token ratios (0.8 safety margin). Produces denser chunks for Latin scripts (~3x vs flat char limit).
 - **Pluggable chunk prefix** — `prefixFn?: (metadata: Record<string, string>) => string | undefined` in `ChunkerConfig`. Called once per chunk batch; return a label (e.g. `[Name | Brand]`) or `undefined` to skip. Replaces the old hardcoded name/brand extraction.
 - **Pluggable chunker** — `RagIndexer.index()` takes a `Chunk[]` from any source, so any chunker works (sync or async, e.g. Chonkie's async `RecursiveChunker`, see `docs/tutorials/plug-in-a-chunking-library.md`). `ChunkingProvider` is optional: the sync `chunk()` + optional `chunkSegmented()` contract `Chunker` implements; nothing in the library calls it.
-- **Batch inserts** — PostgresRagDatabase inserts all chunks in a single INSERT statement (10 bind params per row, so one call fails above 6553 chunks: Postgres' 65535-parameter limit).
+- **Batch inserts** — PostgresRagDatabase inserts up to 6553 chunks per INSERT statement (10 bind params per row, Postgres' 65535-parameter limit); more are split into several statements in one transaction.
 - **Punctuation handling** — trailing punctuation stripped before matching (Latin, Hindi, Arabic, CJK).
 - **Pluggable FTS strategy** — the FTS leg is an injectable `FtsStrategy` on `PostgresRagDatabase` (`fts` option). `TsvectorFts` (default) uses tsvector/tsquery + `rag_fts_config()`; `Bm25Fts` uses pg_textsearch BM25 (`content_normalized <@> query`, dropping zero-score non-matches so only genuine lexical hits feed RRF — pg_textsearch otherwise pads top-K up to LIMIT, and RRF fuses by rank). The pipeline passes `synonymLookup` (not a pre-built tsquery); the strategy builds its own query form (`buildFtsQuery` vs `buildBm25Query`).
 - **BM25 per-language partial indexes** — `Bm25Fts` scopes the FTS leg to `params.language`'s group via `bm25LanguagePredicate()` so the planner uses the matching partial `bm25` index. The bm25 indexes match `content_normalized` (migration 015 rebuilds migration 011's raw-`content` indexes on the normalized column, so a normalized query — e.g. Arabic orthographic folds — aligns with indexed content like the pg_trgm/tsvector legs). `BM25_LANGUAGE_GROUPS` (TS) and the `sql/011` + `sql/015` literals are kept in sync by a test.
@@ -166,7 +169,7 @@ Three-way hybrid search fused via RRF:
 - `rag_stop_words` — per-tenant, per-language stop words
 - `rag_synonyms` — per-tenant synonyms with `direction` (two_way/one_way)
 - `rag_documents_<name>` — store tables, one per embedding model: `rag_documents` layout, index prefix `rs_<name>_`; vector index built by `finalize()`
-- `rag_stores` — store registry (dimensions, data providers, `loading`/`ready`), shared by all tenants (migration 025)
+- `rag_stores` — store registry (dimensions, data providers, `loading`/`ready`), shared by all tenants (migration 025); with RLS writable only by its owner (026)
 - `rag_pipeline_configs` — per-tenant versioned pipeline configs (migration 025; RLS in 026)
 - `_rag_migrations` — migration tracking
 - `rag_fts_config()` — SQL function mapping language codes to Postgres regconfig

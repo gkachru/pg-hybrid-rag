@@ -1,5 +1,29 @@
+import { withTransaction } from "../adapters/pgContext.js";
 import type { StoreFeatures, StoreProviders, StoreRecord } from "../config/types.js";
 import type { SqlClient } from "../interfaces.js";
+
+/** Waits for the advisory lock `lockKey` and holds it until the transaction ends. */
+export async function takeLock(client: SqlClient, lockKey: string): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey]);
+}
+
+/**
+ * Runs `fn` in a transaction that first takes the advisory lock `lockKey`.
+ * READ COMMITTED, whatever the database's default: under repeatable read the snapshot is older
+ * than the lock, so `fn` would not see what the previous holder committed.
+ */
+export function lockedTransaction<T>(
+  client: SqlClient,
+  manageTransaction: boolean,
+  lockKey: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return withTransaction(client, manageTransaction, async () => {
+    if (manageTransaction) await client.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", []);
+    await takeLock(client, lockKey);
+    return fn();
+  });
+}
 
 /** Reads one `rag_stores` row, or null when the store does not exist. */
 export async function readStore(client: SqlClient, name: string): Promise<StoreRecord | null> {

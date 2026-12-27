@@ -15,6 +15,8 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
+import { PipelineConfigStore } from "../../src/config/PipelineConfigStore.js";
+import { PipelineFactory } from "../../src/config/PipelineFactory.js";
 import { createDefaultRegistry } from "../../src/config/registry.js";
 import {
   Bm25Fts,
@@ -66,8 +68,8 @@ interface Db {
   name: string;
   admin: TestDb;
   sessions: Session[];
-  /** Connections as `role`, optionally with app.current_tenant_id set for the whole session. */
-  as(role: string, tenant?: string): Session;
+  /** Connections as `role`, optionally with app.current_tenant_id or other settings. */
+  as(role: string, tenant?: string, settings?: Record<string, string>): Session;
 }
 
 const databases: Db[] = [];
@@ -99,14 +101,14 @@ async function createDb(label: string): Promise<Db> {
     name,
     admin,
     sessions: [],
-    as(role, tenant) {
+    as(role, tenant, settings = {}) {
       const url = new URL(databaseUrl(name));
       url.username = role;
       url.password = PASSWORD;
       const sql = postgres(url.toString(), {
         max: 8,
         onnotice: () => {},
-        ...(tenant && { connection: { "app.current_tenant_id": tenant } }),
+        connection: { ...settings, ...(tenant && { "app.current_tenant_id": tenant }) },
       });
       const s = session(sql);
       db.sessions.push(s);
@@ -128,6 +130,19 @@ function manager(s: Session, grantTo: string[] = [APP]): StoreManager {
 
 function migrate(s: Session, features: Record<string, boolean> = {}): Promise<void> {
   return ragMigrate(s.tx, { sqlDir: SQL_DIR, ...features });
+}
+
+/** Whether RLS is enabled and forced on a table, and its policies. */
+async function rlsState(db: Db, table: string) {
+  const [rls] = await db.admin.sql.unsafe(
+    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass($1)",
+    [table],
+  );
+  const policies = await db.admin.sql.unsafe(
+    "SELECT polname, polcmd FROM pg_policy WHERE polrelid = to_regclass($1) ORDER BY polname",
+    [table],
+  );
+  return { ...rls, policies: policies.map((p) => [p.polname, p.polcmd]) };
 }
 
 const exists = async (db: Db, relation: string): Promise<boolean> => {
@@ -220,6 +235,18 @@ describe.skipIf(!RUN_INTEGRATION)("stores on real Postgres", () => {
   let roleAdmin: postgres.Sql;
   const sqlDirs: string[] = [];
 
+  /** A directory with the migrations up to `last`. */
+  function migrationsUpTo(last: number): string {
+    const dir = mkdtempSync(join(tmpdir(), "rag_st_sql_"));
+    sqlDirs.push(dir);
+    for (const file of readdirSync(SQL_DIR)) {
+      if (file.endsWith(".sql") && Number(file.slice(0, 3)) <= last) {
+        copyFileSync(join(SQL_DIR, file), join(dir, file));
+      }
+    }
+    return dir;
+  }
+
   beforeAll(async () => {
     roleAdmin = postgres(databaseUrl(), { max: 1 });
     for (const role of [SETUP, APP]) {
@@ -308,6 +335,46 @@ describe.skipIf(!RUN_INTEGRATION)("stores on real Postgres", () => {
       await expect(stores.create({ name: "race", ...DEF, dimensions: 8 })).rejects.toThrow(
         "different definition",
       );
+    });
+
+    test("concurrent create() where repeatable read is the default", async () => {
+      const strict = db.as(SETUP, undefined, { default_transaction_isolation: "repeatable read" });
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => manager(strict).create({ name: "race_rr", ...DEF })),
+      );
+      for (const result of results) expect(result).toEqual(results[0]);
+    });
+
+    test("finalize raises maintenance_work_mem and lifts statement_timeout, for itself only", async () => {
+      // Shorter than the index build
+      const impatient = db.as(SETUP, undefined, { statement_timeout: "300" });
+      await stores.create({ name: "wide", ...DEF, dimensions: 1536 });
+      await setup.sql.unsafe(
+        `INSERT INTO rag_documents_wide (tenant_id, source_type, content, embedding)
+         SELECT $1, 'doc', 'row ' || i,
+           (SELECT array_agg(random() + (i + d) * 0) FROM generate_series(1, 1536) d)::vector
+         FROM generate_series(1, 10500) i`,
+        [TENANT_A],
+      );
+      const settings = async (client: SqlClient) => [
+        (await client.query("SHOW maintenance_work_mem", []))[0],
+        (await client.query("SHOW statement_timeout", []))[0],
+      ];
+      await impatient.tx.withConnection(async (client) => {
+        const before = await settings(client);
+        expect(before).toEqual([{ maintenance_work_mem: "64MB" }, { statement_timeout: "300ms" }]);
+        const same: TransactionProvider = { withConnection: (fn) => fn(client) };
+        const own = new StoreManager({ txProvider: same, registry: createDefaultRegistry() });
+        expect((await own.finalize("wide")).status).toBe("ready");
+        expect(await settings(client)).toEqual(before);
+      });
+      expect(await exists(db, "rs_wide_embedding_ivfflat")).toBe(true);
+    }, 180_000);
+
+    test("finalize by a role that does not own the table says so", async () => {
+      await stores.create({ name: "owned", ...DEF });
+      await storeDb(setup, "owned").insertChunks(TENANT_A, chunks(WORDS));
+      await expect(manager(db.as(APP), []).finalize("owned")).rejects.toThrow("does not own");
     });
 
     test("test_failed_create_leaves_nothing", async () => {
@@ -430,6 +497,32 @@ describe.skipIf(!RUN_INTEGRATION)("stores on real Postgres", () => {
       expect(await exists(db, "rs_forced_embedding_ivfflat")).toBe(false);
     });
 
+    test("finalize leaves no GIN pending list behind a bulk load", async () => {
+      await stores.create({ name: "bulk", ...DEF });
+      // Autovacuum would flush the lists too, and hide a finalize() that does not
+      await setup.sql.unsafe("ALTER TABLE rag_documents_bulk SET (autovacuum_enabled = false)");
+      const rag = storeDb(db.as(APP, TENANT_A), "bulk", new Bm25Fts(), true);
+      const texts = Array.from({ length: 1000 }, (_, i) => `${WORDS[i % WORDS.length]} ${i}`);
+      await rag.insertChunks(TENANT_A, chunks(texts, "en", 4));
+      const cjk = texts.map((_, i) => `无线耳机电池续航很长 ${i}`);
+      await rag.insertChunks(TENANT_A, chunks(cjk, "zh", 6));
+      await stores.finalize("bulk");
+
+      // Pages each index still had to flush
+      const left = await setup.sql.unsafe(
+        `SELECT c.relname, gin_clean_pending_list(i.indexrelid)::int AS pages
+         FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam
+         WHERE i.indrelid = to_regclass('rag_documents_bulk') AND a.amname = 'gin'
+         ORDER BY c.relname`,
+      );
+      expect([...left]).toEqual(
+        ["attributes", "content_bigm", "content_fts", "content_normalized_trgm"].map((suffix) => ({
+          relname: `rs_bulk_${suffix}`,
+          pages: 0,
+        })),
+      );
+    }, 60_000);
+
     test("search uses the store's table and indexes (BM25, vector, CJK)", async () => {
       await stores.create({ name: "find", ...DEF });
       const app = db.as(APP, TENANT_A);
@@ -512,16 +605,220 @@ describe.skipIf(!RUN_INTEGRATION)("stores on real Postgres", () => {
     test("a second ragMigrate issues no store DDL", async () => {
       setup.captured.length = 0;
       await migrate(setup, ALL_FEATURES);
-      // The sync did run: it locked each store.
-      expect(setup.captured.filter((q) => q.text.includes("pg_advisory_xact_lock"))).not.toEqual(
-        [],
-      );
+      // The sync did run, and locked no single store.
+      const locks = setup.captured.filter((q) => q.text.includes("pg_advisory_xact_lock"));
+      expect(locks.map((q) => q.params)).toEqual([["pg-hybrid-rag:stores"]]);
       expect(
         setup.captured
           .map((q) => q.text.trim())
           .filter((t) => /^(CREATE|ALTER|DROP|REINDEX)\b/i.test(t) && /rag_documents_|rs_/.test(t)),
       ).toEqual([]);
     });
+  });
+
+  describe("ragMigrate during a long finalize()", () => {
+    test("does not wait for a store that needs no change", async () => {
+      const db = await createDb("busy");
+      const setup = db.as(SETUP);
+      await migrate(setup);
+      await manager(setup).create({ name: "busy", ...DEF });
+      await db.admin.sql.begin(async (tx) => {
+        // What finalize() holds while it builds the index
+        await tx.unsafe("SELECT pg_advisory_xact_lock(hashtext('pg-hybrid-rag:store:busy'))");
+        await tx.unsafe("LOCK TABLE rag_documents_busy IN SHARE MODE");
+        const done = migrate(setup).then(() => "migrated");
+        expect(await Promise.race([done, Bun.sleep(10_000).then(() => "blocked")])).toBe(
+          "migrated",
+        );
+      });
+    }, 60_000);
+
+    test("enabling VectorChord while it builds leaves only the vchordrq index", async () => {
+      const db = await createDb("during");
+      const setup = db.as(SETUP);
+      await migrate(setup);
+      await manager(setup).create({ name: "during", ...DEF });
+
+      let onBuilt = () => {};
+      let release = () => {};
+      const built = new Promise<void>((resolve) => {
+        onBuilt = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // Holds finalize()'s transaction open right after its ivfflat statement
+      const held: TransactionProvider = {
+        withConnection: (fn) =>
+          setup.tx.withConnection((client) =>
+            fn({
+              async query<R>(text: string, params: unknown[]): Promise<R[]> {
+                const rows = await client.query<R>(text, params);
+                if (text.includes("USING ivfflat")) {
+                  onBuilt();
+                  await released;
+                }
+                return rows;
+              },
+            }),
+          ),
+      };
+      const stores = new StoreManager({ txProvider: held, registry: createDefaultRegistry() });
+      const finalized = stores.finalize("during", { allowEmpty: true });
+      let migrated: Promise<string> | undefined;
+      try {
+        await Promise.race([built, finalized]);
+        migrated = migrate(setup, { vectorchord: true }).then(() => "migrated");
+        expect(await Promise.race([migrated, Bun.sleep(10_000).then(() => "blocked")])).toBe(
+          "migrated",
+        );
+      } finally {
+        release();
+        await Promise.allSettled([finalized, migrated]);
+      }
+      expect((await finalized).status).toBe("ready");
+      const vector = await db.admin.sql.unsafe(
+        `SELECT indexname FROM pg_indexes
+         WHERE tablename = 'rag_documents_during' AND indexname LIKE '%embedding%'`,
+      );
+      expect(vector.map((i) => i.indexname)).toEqual(["rs_during_embedding_vchordrq"]);
+    }, 60_000);
+  });
+
+  describe("RLS on the shared tables", () => {
+    const CONFIGS_RLS = {
+      relrowsecurity: true,
+      relforcerowsecurity: true,
+      policies: [["rag_pipeline_configs_tenant_isolation", "*"]],
+    };
+    const STORES_RLS = {
+      relrowsecurity: true,
+      relforcerowsecurity: false,
+      policies: [["rag_stores_read", "r"]],
+    };
+
+    test("an app role with every grant reads rag_stores but cannot write it", async () => {
+      const db = await createDb("grants");
+      const setup = db.as(SETUP);
+      await setup.sql.unsafe(
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public
+         GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP}`,
+      );
+      await migrate(setup, { rls: true });
+      expect(await rlsState(db, "rag_pipeline_configs")).toEqual(CONFIGS_RLS);
+      expect(await rlsState(db, "rag_stores")).toEqual(STORES_RLS);
+
+      // The owner's four operations
+      const stores = manager(setup, []);
+      await stores.adopt(DEF);
+      await stores.create({ name: "main", ...DEF });
+      const app = db.as(APP, TENANT_A);
+      await storeDb(app, "main").insertChunks(TENANT_A, chunks(WORDS));
+      expect((await stores.finalize("main")).status).toBe("ready");
+      const moved = { ...EMBEDDER, connection: "second" };
+      await stores.update("main", { embedder: moved });
+      expect((await stores.get("main"))?.providers.embedder).toEqual(moved);
+
+      const [grants] = await app.sql.unsafe(
+        `SELECT bool_and(has_table_privilege('rag_stores', p)) AS every
+         FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p`,
+      );
+      expect(grants.every).toBe(true);
+      const all = () => db.admin.sql.unsafe("SELECT * FROM rag_stores ORDER BY name");
+      const before = [...(await all())];
+      expect([...(await app.sql.unsafe("SELECT * FROM rag_stores ORDER BY name"))]).toEqual(before);
+      await expect(
+        app.sql.unsafe(
+          `INSERT INTO rag_stores (name, table_name, dimensions, config, status, schema_version)
+           VALUES ('evil', 'pg_authid', 1, '{}', 'ready', 1)`,
+        ),
+      ).rejects.toThrow("row-level security");
+      await app.sql.unsafe("UPDATE rag_stores SET table_name = 'x_' || name");
+      await app.sql.unsafe("DELETE FROM rag_stores");
+      expect([...(await all())]).toEqual(before);
+      await expect(manager(app, []).update("main", { embedder: EMBEDDER })).rejects.toThrow(
+        "cannot write rag_stores",
+      );
+
+      // The app role's own work: save, activate, load
+      const registry = createDefaultRegistry();
+      const configs = new PipelineConfigStore({ txProvider: app.tx, registry });
+      const version = await configs.save(TENANT_A, "docs", {
+        schemaVersion: 1,
+        store: "main",
+        index: { chunker: { type: "built-in" } },
+        search: { defaults: { language: "en", vectorMinScore: 0.4 } },
+      });
+      await configs.activate(TENANT_A, "docs", version);
+      const factory = new PipelineFactory({
+        registry,
+        connections: { second: { baseUrl: "http://second.invalid" } },
+        txProvider: app.tx,
+      });
+      expect((await factory.load(TENANT_A, "docs")).store.name).toBe("main");
+    }, 60_000);
+
+    test("a database with RLS gets it when ragMigrate runs without the option", async () => {
+      const db = await createDb("norls");
+      const setup = db.as(SETUP);
+      await ragMigrate(setup.tx, { sqlDir: migrationsUpTo(24), rls: true });
+      await migrate(setup);
+      expect(await rlsState(db, "rag_pipeline_configs")).toEqual(CONFIGS_RLS);
+      expect(await rlsState(db, "rag_stores")).toEqual(STORES_RLS);
+      // Nothing left to do, and 026 can still be applied
+      setup.captured.length = 0;
+      await migrate(setup);
+      expect(setup.captured.filter((q) => /^(ALTER|DROP|CREATE POLICY)/.test(q.text))).toEqual([]);
+      await migrate(setup, { rls: true });
+      expect(await rlsState(db, "rag_stores")).toEqual(STORES_RLS);
+    }, 60_000);
+
+    test("a database without RLS keeps the shared tables open", async () => {
+      const db = await createDb("open");
+      await migrate(db.as(SETUP));
+      for (const table of ["rag_pipeline_configs", "rag_stores"]) {
+        expect(await rlsState(db, table)).toEqual({
+          relrowsecurity: false,
+          relforcerowsecurity: false,
+          policies: [],
+        });
+      }
+    }, 60_000);
+  });
+
+  describe("migration 027", () => {
+    test("the trigger ignores a planted rag_fts_config(varchar) and stems as before", async () => {
+      const db = await createDb("plant");
+      const setup = db.as(SETUP);
+      await ragMigrate(setup.tx, { sqlDir: migrationsUpTo(26) });
+      const texts: Array<[string, string]> = [
+        ["en", "running shoes for runners"],
+        ["fr", "les chaussures de course"],
+        ["ar", "سماعات لاسلكية"],
+        ["xx", "running shoes for runners"],
+      ];
+      const insert = async (seed: number) => {
+        for (const [language, text] of texts) {
+          await new PostgresRagDatabase(setup.tx).insertChunks(
+            TENANT_A,
+            chunks([text], language, seed),
+          );
+        }
+        const rows = await setup.sql.unsafe(
+          "SELECT language, content_tsvector::text AS v FROM rag_documents WHERE source_id = $1 ORDER BY language",
+          [uuid(seed * 1000)],
+        );
+        return rows.map((row) => [row.language, row.v]);
+      };
+      const before = await insert(1);
+      expect(before.find(([language]) => language === "en")?.[1]).toContain("'run'");
+      await migrate(setup);
+      await db.admin.sql.unsafe(
+        `CREATE FUNCTION rag_fts_config(lang varchar) RETURNS regconfig AS $$
+         BEGIN RAISE EXCEPTION 'planted function called'; END; $$ LANGUAGE plpgsql`,
+      );
+      expect(await insert(2)).toEqual(before);
+    }, 60_000);
   });
 
   describe("vector indexes across ragMigrate", () => {
@@ -572,13 +869,7 @@ describe.skipIf(!RUN_INTEGRATION)("stores on real Postgres", () => {
 
   describe("database migrated only to 024", () => {
     test("test_only_024_migrated", async () => {
-      const dir = mkdtempSync(join(tmpdir(), "rag_st_sql_"));
-      sqlDirs.push(dir);
-      for (const file of readdirSync(SQL_DIR)) {
-        if (file.endsWith(".sql") && Number(file.slice(0, 3)) <= 24) {
-          copyFileSync(join(SQL_DIR, file), join(dir, file));
-        }
-      }
+      const dir = migrationsUpTo(24);
       const db = await createDb("old");
       const setup = db.as(SETUP);
       await ragMigrate(setup.tx, { sqlDir: dir });

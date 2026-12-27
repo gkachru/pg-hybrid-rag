@@ -17,6 +17,7 @@
  *   QUERY_PREFIX          query prefix, may be empty (create only)
  *   DOCUMENT_PREFIX       document prefix, may be empty (create only)
  *   STORE_NORMALIZER      "language" to normalize text before storing it (optional)
+ *   MAINTENANCE_WORK_MEM_MB  memory for the index build, when --finalize asks for it (optional)
  *   APP_ROLE              application role to grant access to (optional)
  */
 
@@ -60,7 +61,10 @@ const stores = new StoreManager({
 async function main() {
   const name = env("STORE_NAME");
   if (process.argv.includes("--finalize")) {
-    const store = await stores.finalize(name);
+    const memory = process.env.MAINTENANCE_WORK_MEM_MB;
+    const store = await stores.finalize(name, {
+      maintenanceWorkMemMb: memory ? Number(memory) : undefined,
+    });
     console.log(`Store ${store.name} (${store.tableName}) is ${store.status}`);
     return;
   }

@@ -140,6 +140,7 @@ export { applyRRF } from "./rrf.js";
 export { removeStopWords } from "./stopWords.js";
 export type {
   AdoptDefinition,
+  FinalizeOptions,
   StoreDefinition,
   StoreManagerOptions,
 } from "./stores/StoreManager.js";

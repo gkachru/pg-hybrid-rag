@@ -217,7 +217,7 @@ for (const { name, make, reply, body } of kinds) {
       expect(calls).toHaveLength(1);
     });
 
-    it("aborts after timeoutMs and retries up to maxRetries", async () => {
+    it("aborts after timeoutMs and does not retry a timeout", async () => {
       let calls = 0;
       globalThis.fetch = mock((_url: string, init: RequestInit) => {
         calls++;
@@ -230,7 +230,7 @@ for (const { name, make, reply, body } of kinds) {
       await expect(make({ timeoutMs: 5, maxRetries: 2 }).rerank("q", docs, 3)).rejects.toThrow(
         "aborted",
       );
-      expect(calls).toBe(3);
+      expect(calls).toBe(1);
     });
   });
 }

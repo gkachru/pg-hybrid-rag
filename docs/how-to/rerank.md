@@ -30,7 +30,7 @@ const tei = new TeiReranker({ baseUrl: "http://localhost:8080" });
 
 The TEI format is TEI's API, not this library's; check it against the TEI version you run.
 
-Both accept `apiKey`, `timeoutMs` (default 5000, `0` disables), `maxRetries` (default 1) and `retryBaseDelayMs` (default 250). They send all candidates in one request, so if your service caps documents per request below your candidate count, raise the cap or write your own provider with batching. See the [reranker reference](/reference/rerankers). In a [saved config](/how-to/saved-pipelines), the type names are `cohere-compatible` and `tei`.
+Both accept `apiKey`, `timeoutMs` (default 5000, `0` disables), `maxRetries` (default 1) and `retryBaseDelayMs` (default 250). `CohereCompatibleReranker` sends all candidates in one request, so if your service caps documents per request below your candidate count, raise the cap or write your own provider with batching. `TeiReranker` splits them into requests of `batchSize` (default 32). See the [reranker reference](/reference/rerankers). In a [saved config](/how-to/saved-pipelines), the type names are `cohere-compatible` and `tei`.
 
 ## Write your own RerankerProvider
 
@@ -168,6 +168,8 @@ await pipeline.search("how do I change my billing address", {
 If `rerank()` throws, the pipeline logs a `warn` ("Reranker failed, falling back to RRF results"), sets `error: true` on the `rag.rerank` span, and returns the fused candidates instead, capped at `topK`.
 
 The pipeline sets no timeout on the reranker. The shipped rerankers have their own; set one in your provider, as the samples above do with `AbortSignal.timeout`, so a slow service falls back instead of holding the search open.
+
+The shipped rerankers don't retry a timeout: a dead service costs about `timeoutMs` per search, and once per language step with `fallbackLanguages`. They also refuse redirects, reject a response over 10 MB and cut an error body to 1 KB.
 
 After reranking, `RagResult.score` holds the reranker's score; without reranking, or after a fallback, it holds the fused score. Do not compare scores across the two.
 

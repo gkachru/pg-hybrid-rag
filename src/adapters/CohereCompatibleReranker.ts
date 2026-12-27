@@ -1,5 +1,6 @@
 import type { RerankerProvider } from "../interfaces.js";
 import type { RagResult } from "../types.js";
+import { defineHidden } from "./httpClient.js";
 import { applyScores, postRerank, type RerankHttpConfig } from "./rerankHttp.js";
 
 export interface CohereCompatibleRerankerConfig extends RerankHttpConfig {
@@ -11,7 +12,12 @@ export interface CohereCompatibleRerankerConfig extends RerankHttpConfig {
  * `{ model, query, documents }` in, `{ results: [{ index, relevance_score }] }` out.
  */
 export class CohereCompatibleReranker implements RerankerProvider {
-  constructor(private readonly config: CohereCompatibleRerankerConfig) {}
+  /** Hidden from util.inspect and JSON.stringify: it holds the apiKey. */
+  private declare readonly config: CohereCompatibleRerankerConfig;
+
+  constructor(config: CohereCompatibleRerankerConfig) {
+    defineHidden(this, "config", config);
+  }
 
   async rerank(query: string, results: RagResult[], topN: number): Promise<RagResult[]> {
     if (results.length === 0) return [];

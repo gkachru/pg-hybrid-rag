@@ -44,6 +44,10 @@ WHERE $2 <% content_normalized                          -- can use the GIN index
 
 `<%` is in `gin_trgm_ops`, so the index finds candidate rows. The operator has no threshold argument. It compares against the `pg_trgm.word_similarity_threshold` setting, so the library sets that setting to `keywordMinScore` for the query. The leg still computes `word_similarity` for the rows the index returns, to rank them.
 
+That check dominates the leg's cost, and `keywordMinScore` decides how many rows reach it. In one measurement on 8,464 English chunks of about 400 characters, a query took 170 to 250 ms at the default `0.35`, where the index returned a third or more of the rows or Postgres scanned the table instead, and 8 to 17 ms at `0.6`. The time grows with the tenant's number of chunks.
+
+The index also needs maintenance after a bulk load. New entries first go to a GIN pending list, and a long list makes the index look too expensive to the planner, which then scans the table. `VACUUM` empties the list; autovacuum does it eventually, and `StoreManager.finalize()` does it for a new store. After loading many rows into `rag_documents`, or into a store that is already `ready`, run `VACUUM ANALYZE` on that table.
+
 The CJK leg uses the same idea with pg_bigm's `=%` operator and its `pg_bigm.similarity_limit` setting, with a twist. pg_bigm's similarity is symmetric, so long chunks score low even when they contain the whole query. The library sets the limit to a very low floor (0.0001), so the index acts only as a net that finds rows sharing bigrams with the query. It then filters and ranks those rows by coverage, the share of the query's bigrams found in the chunk, against `keywordMinScore`. The floor has to stay above zero: at zero every row passes the operator, and the index stops narrowing anything.
 
 ## Per-query planner settings

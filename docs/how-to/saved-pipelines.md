@@ -42,9 +42,17 @@ declare function readSecret(name: string): Promise<{ baseUrl: string; apiKey?: s
 const fixed: ConnectionSource = {
   "gpu-1": { baseUrl: "http://localhost:8080/v1", apiKey: "change-me" },
 };
-// ...or a lookup, so that a new endpoint needs no deployment.
-const lookedUp: ConnectionSource = (name) => readSecret(name);
+// ...or a lookup, so that a new secret value needs no deployment.
+const SECRETS: Record<string, string> = { "gpu-1": "rag/gpu-1" };
+const lookedUp: ConnectionSource = (name) => {
+  if (!Object.hasOwn(SECRETS, name)) throw new Error("unknown connection");
+  return readSecret(SECRETS[name]);
+};
 ```
+
+The name comes from a stored config, so look it up in an allow-list. Don't pass it straight to a secret store, or a config could read any secret the application can.
+
+A connection name must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. `baseUrl` must be an `http` or `https` URL without a user name or password; put the credential in `apiKey`.
 
 A built provider keeps the connection it was created with. After you change the URL or key behind a name, restart or call `factory.invalidate()` with no arguments.
 
@@ -107,7 +115,9 @@ await configs.activate(tenantId, "help-center", version);
 
 `search.defaults.vectorMinScore` is required. The pipeline's own default, `0.8`, is calibrated for e5 models, and with other models it can silently remove every vector result. Choose a value for your model; see [Tune relevance](/how-to/tune-relevance).
 
-`save()` creates an inactive version and checks what it can without calling a model: unknown keys and types, option ranges, and combinations such as `rerank: true` without a reranker. A `ConfigValidationError` names each JSON path. `activate()` also requires the store to be `ready`, and BM25 to be installed when the config uses it.
+Saved configs have [limits](/reference/pipeline-configs#limits). For example, `overlap` (default 75) can be at most half of the chunk size, so a `tokenLimit` below 150 needs a smaller `overlap`.
+
+`save()` creates an inactive version and checks what it can without calling a model: unknown keys and types, option ranges, and combinations such as `rerank: true` without a reranker. A `ConfigValidationError` names each JSON path. `activate()` validates the stored config again, and requires the store to be `ready` and BM25 to be installed when the config uses it. The factory also validates a config when it first builds its pipeline.
 
 ## 5. Load, index and search
 
@@ -127,7 +137,9 @@ declare const sourceId: string;
 
 const factory = new PipelineFactory({ registry, connections, txProvider });
 
-const { indexer, pipeline } = await factory.load(tenantId, "help-center");
+// For writes, read the active version from the database, not the cache.
+const { indexer } = await factory.load(tenantId, "help-center", { fresh: true });
+const { pipeline } = await factory.load(tenantId, "help-center");
 
 await indexer.indexText("article", sourceId, "How to reset your password...", { language: "en" });
 const results = await pipeline.search("reset password", { language: "en" });
@@ -138,6 +150,8 @@ const results = await pipeline.search("reset password", { language: "en" });
 When `search.defaults` has no `language`, pass one on every `search()` call; `save()` does not require it in the config. The one exception: a `languages` filter with exactly one entry, saved or passed, also serves as the query language. With `fallbackLanguages`, only `language` works. A `languages` filter passed on a call also replaces the saved `language`, so with several entries, pass `language` with it.
 
 Keep one factory, and call `load()` for each request rather than holding on to the result. The factory caches the active version for 30 seconds (`cacheTtlMs`), so other processes pick up an activation within that time. `factory.invalidate(tenantId, "help-center")` clears it at once in the current process.
+
+Pass `{ fresh: true }` when you index or delete. Without it, a process can keep writing to the previous version's store for up to `cacheTtlMs` after another process activates a new one.
 
 ## 6. Change and roll back
 

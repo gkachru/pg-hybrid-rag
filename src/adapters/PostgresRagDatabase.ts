@@ -34,6 +34,9 @@ const CJK_LANGUAGE_SET = new Set(CJK_LANGUAGES);
 /** Default number of IVFFlat lists to probe per vector search (postgres default is 1). */
 const DEFAULT_IVFFLAT_PROBES = 10;
 
+/** Chunks per INSERT: each binds 10 parameters and one statement takes at most 65535. */
+const INSERT_BATCH_SIZE = 6553;
+
 /**
  * Internal candidate-generation floor for the CJK bigram index probe (`content =% $2`).
  * NOT the relevance threshold — relevance is the query-bigram coverage gate (keywordMinScore).
@@ -484,8 +487,8 @@ export class PostgresRagDatabase implements RagDatabase {
   /**
    * Build the batch INSERT statement + flattened params for one chunk array. Shared by
    * insertChunks and replaceSource so the placeholder/offset math and the $N::vector cast live
-   * in exactly one place. Callers must guard `chunks.length > 0` (an empty array would emit
-   * `VALUES ` with no rows). The embedding is serialized to a pgvector literal (`[a,b,c]`).
+   * in exactly one place. Call it through insertBatches: an empty array would emit `VALUES `
+   * with no rows, and more than INSERT_BATCH_SIZE chunks exceed the parameter limit. The embedding is serialized to a pgvector literal (`[a,b,c]`).
    */
   private buildInsert(
     tenantId: string,
@@ -531,6 +534,18 @@ export class PostgresRagDatabase implements RagDatabase {
     };
   }
 
+  /** One INSERT per INSERT_BATCH_SIZE chunks; the caller makes several of them atomic. */
+  private async insertBatches(
+    client: SqlClient,
+    tenantId: string,
+    chunks: Parameters<RagDatabase["insertChunks"]>[1],
+  ): Promise<void> {
+    for (let i = 0; i < chunks.length; i += INSERT_BATCH_SIZE) {
+      const { sql, params } = this.buildInsert(tenantId, chunks.slice(i, i + INSERT_BATCH_SIZE));
+      await client.query(sql, params);
+    }
+  }
+
   async insertChunks(
     tenantId: string,
     chunks: Array<{
@@ -549,8 +564,11 @@ export class PostgresRagDatabase implements RagDatabase {
     this.checkChunkEmbeddings(chunks);
 
     return this.txProvider.withConnection(async (client) => {
-      const { sql, params } = this.buildInsert(tenantId, chunks);
-      await client.query(sql, params);
+      // A single statement is atomic by itself; only several need a transaction of our own.
+      const ownTransaction = this.manageTransaction && chunks.length > INSERT_BATCH_SIZE;
+      await withTransaction(client, ownTransaction, () =>
+        this.insertBatches(client, tenantId, chunks),
+      );
     });
   }
 
@@ -591,12 +609,7 @@ export class PostgresRagDatabase implements RagDatabase {
           `DELETE FROM ${this.table} WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`,
           [tenantId, sourceType, sourceId],
         );
-        // Guard against a delete-only call (empty chunks would emit `VALUES ` with no rows). In
-        // practice RagIndexer.index returns early on empty chunks, so this is always >= 1 there.
-        if (chunks.length > 0) {
-          const { sql, params } = this.buildInsert(tenantId, chunks);
-          await client.query(sql, params);
-        }
+        await this.insertBatches(client, tenantId, chunks);
       };
 
       // Ambient-transaction mode: run inside the consumer's open transaction, no control of our own.

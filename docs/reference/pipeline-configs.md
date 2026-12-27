@@ -2,7 +2,7 @@
 
 This page describes saved pipeline configs: the config JSON, `PipelineConfigStore`, the provider registry and `PipelineFactory`. A config belongs to one tenant and names one [store](/reference/stores). For a walkthrough, see [Save pipeline configs](/how-to/saved-pipelines).
 
-Configs need migrations 025 and 026 (see [Migrations](/reference/migrations)).
+Configs need migration 025, plus 026 with row-level security (see [Migrations](/reference/migrations)).
 
 ## Config JSON
 
@@ -52,13 +52,14 @@ Configs need migrations 025 and 026 (see [Migrations](/reference/migrations)).
 
 The embedder, normalizer and segmenter are not part of a config. They belong to the store.
 
-A `ProviderRef` is `{ type: string; connection?: string; options?: Record<string, unknown> }`.
+A `ProviderRef` is `{ type: string; connection?: string; options?: Record<string, unknown> }`. A `connection` must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`.
 
 `search.defaults` accepts every `RagSearchOptions` field except `normalizer`, `sourceIds` and `filter`, which must be passed on each call.
 
 | Saved option | Accepted values |
 |---|---|
-| `topK`, `candidateMultiplier`, `rerankCandidates` | Positive integer |
+| `topK`, `rerankCandidates` | Integer from 1 to 1000 |
+| `candidateMultiplier` | Integer from 1 to 100 |
 | `vectorMinScore` | -1 to 1 |
 | `keywordMinScore`, `minRelevance`, `rerankerMinRelativeScore` | 0 to 1 |
 | `vectorWeight`, `keywordWeight`, `ftsWeight`, `rrfK` | 0 or more |
@@ -70,6 +71,21 @@ A `ProviderRef` is `{ type: string; connection?: string; options?: Record<string
 | `languages`, `sourceTypes` | Array of non-empty strings without commas |
 | `fallbackLanguages` | Array of language codes, not `"auto"` |
 | `minMatch`, `fallbackMinMatch` | `{ vector?, keyword?, reranker? }`, finite numbers |
+
+### Limits
+
+These apply to saved configs and store definitions. Classes you construct in code, and options passed to a call, are not limited by them.
+
+| Setting | Limit |
+|---|---|
+| `search.defaults.topK`, `rerankCandidates` | 1 to 1000 |
+| `search.defaults.candidateMultiplier` | 1 to 100 |
+| Provider `maxRetries` | 0 to 10 |
+| Provider `retryBaseDelayMs` | 0 to 60000 |
+| Provider `timeoutMs` | 0 to 2147483647 |
+| Embedder and `tei` `batchSize` | 1 to 2048 |
+| Embedder `concurrency` | 1 to 64 |
+| Chunker `overlap` (default 75) | At most half of `chunkSize`, else of `tokenLimit`, else of 512 |
 
 ## Built-in provider types
 
@@ -109,9 +125,11 @@ A `ProviderDefinition` has:
 | Member | Description |
 |---|---|
 | `parse(options)` | Validates options and returns them. Throws an `Error` naming the bad option. |
+| `check(options, { segmenter })` | Optional. Rules that depend on the store (`segmenter` is `true` when it has one). Runs on save, activate and load. Throws naming the option. |
 | `create(options, ctx)` | Returns the provider, or a promise of it. `ctx` is `{ connection?, segmenter?, logger? }`. |
 | `dataOptions` | Options that affect stored data. When omitted, all of them do. |
 | `requiresConnection` | `true` when a ref must name a connection. |
+| `requiresFeature` | Optional. A database feature (`rls`, `forceRls`, `cjk`, `bm25` or `vectorchord`) without which a config using this provider cannot be activated. |
 
 ```ts
 import { createDefaultRegistry, eldDefinition } from "pg-hybrid-rag";
@@ -163,15 +181,16 @@ No model is called. All validation problems, including every bad option of every
 - `fallbackLanguages` needs `minMatch` and cannot be combined with `languages`.
 - Saved fallback settings must satisfy the [language fallback](/reference/rag-pipeline#language-fallback) rules of `search()`.
 
-Then the store must exist (else [`StoreError`](/reference/errors#storeerror)), and a store with a segmenter rejects `index.chunker.options.chunkSize` on the `built-in` chunker.
+Then the store must exist (else [`StoreError`](/reference/errors#storeerror)), and each provider's `check` runs against it. For example, a store with a segmenter rejects `index.chunker.options.chunkSize` on the `built-in` chunker.
 
 ### What activate() checks
 
 | Condition | Error |
 |---|---|
 | The version does not exist | `ConfigNotFoundError` |
+| The stored config no longer passes the checks of `save()` | `ConfigValidationError` |
 | The store does not exist, or is still `loading` | `StoreError` |
-| `database.fts.type` is `bm25` and the database has no BM25 indexes | `StoreError` |
+| A provider's `requiresFeature` is missing, such as `bm25` without BM25 indexes | `StoreError` |
 
 ## PipelineFactory
 
@@ -181,7 +200,7 @@ Builds the indexer and search pipeline a saved config describes.
 ```ts
 new PipelineFactory(config: PipelineFactoryConfig)
 
-load(tenantId: string, name: string, options?: { version?: number }): Promise<LoadedPipeline>
+load(tenantId: string, name: string, options?: { version?: number; fresh?: boolean }): Promise<LoadedPipeline>
 invalidate(tenantId?: string, name?: string): void
 ```
 
@@ -189,7 +208,7 @@ invalidate(tenantId?: string, name?: string): void
 |---|---|---|
 | `registry` | required | Provider registry. |
 | `txProvider` | required | A provider, or `(tenantId) => provider` (needed with RLS). |
-| `connections` | none | `Record<string, { baseUrl, apiKey? }>`, or `(name) => Connection \| Promise<Connection>`. |
+| `connections` | none | `Record<string, { baseUrl, apiKey? }>`, or `(name) => Connection \| Promise<Connection>`. A function must allow only known names. `baseUrl` must be `http` or `https` without a user name or password. |
 | `manageTransaction` | `true` | `false` when the provider already opens a transaction. |
 | `cacheTtlMs` | `30000` | Lifetime of the cached active version and store rows. |
 | `logger`, `tracer` | none | Passed to the pipeline; `logger` also to the indexer and providers. |
@@ -213,13 +232,15 @@ const results = await pipeline.search("reset password", { language: "en" });
 
 `load` returns `{ indexer, pipeline, db, version, store }`. Without `options.version` it uses the active version, and the store must be `ready`. With `options.version` it loads that version whether or not it is active, and its store may still be `loading`.
 
+With `fresh: true`, `load` reads the config and store rows from the database instead of the cache. Use it for indexing and deleting: otherwise, for up to `cacheTtlMs` after another process activates a version, writes can go to the previous store.
+
 The factory takes the embedder, normalizer, segmenter, table and dimensions from the store, and the CJK setting from the database. An async normalizer is not applied to stop words, and a warning is logged.
 
 | `load` error | When |
 |---|---|
 | `ConfigNotFoundError` | No active version, or no such version |
 | `StoreError` | The store does not exist, or is `loading` and no version was given |
-| `ConfigValidationError` | A connection is unknown or cannot be resolved, or the saved `schemaVersion` is not `1` |
+| `ConfigValidationError` | The saved config is invalid (it is validated again when its pipeline is first built), or a connection is unknown, cannot be resolved, or has a `baseUrl` or `apiKey` that is not accepted |
 | `UnknownProviderError` | A ref names a type this registry does not have |
 
 ### Caching and invalidate()

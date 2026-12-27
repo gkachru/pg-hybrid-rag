@@ -36,7 +36,7 @@ new PostgresRagDatabase(txProvider: TransactionProvider, options?: PostgresRagDa
 | `ivfflatProbes` | `number` | `10` | IVFFlat lists probed per vector search (`ivfflat.probes`). Postgres's own default is 1. Higher values trade latency for recall. Ignored by a VectorChord `vchordrq` index. Must be a positive integer. |
 | `ivfflatIterativeScan` | `"off" \| "relaxed_order"` | `"off"` | pgvector iterative index scan (`ivfflat.iterative_scan`). With `"relaxed_order"`, a filtered vector search keeps probing lists until it has enough rows. Ignored by `vchordrq`. |
 | `ivfflatMaxProbes` | `number` | `4 * ivfflatProbes` | Upper bound on lists probed during an iterative scan (`ivfflat.max_probes`). Only sent when `ivfflatIterativeScan` is not `"off"`. |
-| `manageTransaction` | `boolean` | `true` | When `true`, the vector leg, the keyword leg and `replaceSource()` wrap their statements in `BEGIN`/`COMMIT` and issue `ROLLBACK` on error. Set `false` when `withConnection` already runs the callback inside a transaction (for example one that sets `app.current_tenant_id` for RLS); the statements then run in that transaction and rollback is the caller's job. |
+| `manageTransaction` | `boolean` | `true` | When `true`, the vector leg, the keyword leg, `replaceSource()` and an `insertChunks()` of more than 6,553 rows wrap their statements in `BEGIN`/`COMMIT` and issue `ROLLBACK` on error. Set `false` when `withConnection` already runs the callback inside a transaction (for example one that sets `app.current_tenant_id` for RLS); the statements then run in that transaction and rollback is the caller's job. |
 | `embeddingDimensions` | `number` | unchecked | Expected embedding length. When set, a vector of another length is rejected with `Embedding dimension mismatch: expected <n>, got <m>` before any SQL runs, on search, `vectorSearch()` and insert. Must equal the `embeddingDimensions` the schema was migrated with. Must be a positive integer. |
 | `segmenter` | `Segmenter` | none | Used for routing only. A CJK language for which `segmenter.segmentsLanguage(language)` is `true` uses the pg_trgm keyword leg instead of pg_bigm. Pass the same instance as on `RagPipeline` and `RagIndexer`. |
 
@@ -147,7 +147,7 @@ insertChunks(tenantId: string, chunks: ChunkRow[]): Promise<void>
 
 `ChunkRow` stands for the inline row type on [`RagDatabase`](/reference/interfaces): `sourceType` (at most 50 characters), `sourceId` (a UUID string), `chunkIndex` (string), `content`, `contentNormalized`, `language`, `embedding` (`number[]`), `metadata` (JSON string) and optional `attributes` (JSON string, default `"[]"`).
 
-Inserts all rows with a single `INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes) VALUES ...`. The embedding is sent as a `[a,b,...]` literal cast to `::vector`; attributes are cast with `::text::jsonb`. An empty array issues no query. No transaction is opened. Does not delete existing rows; `RagIndexer` uses `replaceSource()` instead.
+Inserts all rows with `INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes) VALUES ...`. The embedding is sent as a `[a,b,...]` literal cast to `::vector`; attributes are cast with `::text::jsonb`. An empty array issues no query. Up to 6,553 rows go in one statement, with no transaction. Larger arrays are split into several statements in one transaction (with `manageTransaction: false`, yours), so `withConnection` must pin one connection. Does not delete existing rows; `RagIndexer` uses `replaceSource()` instead.
 
 ### replaceSource()
 
@@ -161,7 +161,7 @@ replaceSource(
 ): Promise<void>
 ```
 
-On one connection: `DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`, then the same batch `INSERT` as `insertChunks()` when `chunks` is not empty. With `manageTransaction: true` both run between `BEGIN` and `COMMIT`; on error it issues `ROLLBACK` and rethrows the original error (a failed `ROLLBACK` is ignored). With `manageTransaction: false` both run in the caller's transaction and the error is rethrown without `ROLLBACK`. All `chunks` must belong to `(sourceType, sourceId)`.
+On one connection: `DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`, then the same batch `INSERT` statements as `insertChunks()` when `chunks` is not empty. With `manageTransaction: true` both run between `BEGIN` and `COMMIT`; on error it issues `ROLLBACK` and rethrows the original error (a failed `ROLLBACK` is ignored). With `manageTransaction: false` both run in the caller's transaction and the error is rethrown without `ROLLBACK`. All `chunks` must belong to `(sourceType, sourceId)`.
 
 ### deleteBySource()
 

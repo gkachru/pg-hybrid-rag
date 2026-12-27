@@ -179,11 +179,41 @@ describe("built-in definitions", () => {
     }
   });
 
-  it("caps request delays at the setTimeout limit", () => {
+  it("caps timeoutMs at the setTimeout limit", () => {
     const embedder = createDefaultRegistry().get("embedder", "openai-compatible");
-    for (const key of ["timeoutMs", "retryBaseDelayMs"]) {
-      expect(() => embedder.parse({ ...embedderOptions, [key]: 2 ** 31 })).toThrow(key);
-      expect(embedder.parse({ ...embedderOptions, [key]: 2 ** 31 - 1 })).toBeDefined();
+    expect(() => embedder.parse({ ...embedderOptions, timeoutMs: 2 ** 31 })).toThrow("timeoutMs");
+    expect(embedder.parse({ ...embedderOptions, timeoutMs: 2 ** 31 - 1 })).toBeDefined();
+  });
+
+  it("bounds retries, backoff, batch size and concurrency", () => {
+    const registry = createDefaultRegistry();
+    const embedder = registry.get("embedder", "openai-compatible");
+    const limits = { maxRetries: 10, retryBaseDelayMs: 60_000, batchSize: 2048, concurrency: 64 };
+    expect(embedder.parse({ ...embedderOptions, ...limits })).toBeDefined();
+    for (const [key, max] of Object.entries(limits)) {
+      expect(() => embedder.parse({ ...embedderOptions, [key]: max + 1 })).toThrow(key);
+    }
+    expect(() => registry.get("reranker", "tei").parse({ batchSize: 2049 })).toThrow("batchSize");
+    expect(() => registry.get("reranker", "tei").parse({ maxRetries: 11 })).toThrow("maxRetries");
+  });
+
+  it("limits the chunk overlap to half of the chunk size", () => {
+    const chunker = createDefaultRegistry().get("chunker", "built-in");
+    for (const ok of [
+      {},
+      { chunkSize: 150 },
+      { chunkSize: 100, overlap: 50 },
+      { tokenLimit: 100, overlap: 50 },
+    ]) {
+      expect(() => chunker.parse(ok)).not.toThrow();
+    }
+    for (const bad of [
+      { overlap: 257 },
+      { chunkSize: 100, overlap: 51 },
+      { tokenLimit: 100, overlap: 51 },
+      { chunkSize: 149 }, // the default overlap of 75
+    ]) {
+      expect(() => chunker.parse(bad)).toThrow("overlap");
     }
   });
 
@@ -213,7 +243,7 @@ describe("built-in definitions", () => {
   it("chunker: uses chunkSegmented when ctx.segmenter is set", async () => {
     const segment = mock((text: string) => text.replaceAll("b", " b"));
     const segmenter: Segmenter = { segment, segmentsLanguage: () => true };
-    for (const options of [{ tokenLimit: 20 }, {}]) {
+    for (const options of [{ tokenLimit: 200 }, {}]) {
       segment.mockClear();
       const chunker = (await build("chunker", "built-in", options, { segmenter })) as {
         chunk(t: string, m: Record<string, string>): Promise<unknown[]>;
@@ -221,7 +251,7 @@ describe("built-in definitions", () => {
       expect((await chunker.chunk("ab".repeat(600), { language: "th" })).length).toBeGreaterThan(1);
       expect(segment).toHaveBeenCalled();
     }
-    await expect(build("chunker", "built-in", { chunkSize: 100 }, { segmenter })).rejects.toThrow(
+    await expect(build("chunker", "built-in", { chunkSize: 200 }, { segmenter })).rejects.toThrow(
       /tokenLimit/,
     );
   });

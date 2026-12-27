@@ -1,10 +1,10 @@
 import { withTransaction } from "../adapters/pgContext.js";
-import { ConfigNotFoundError, ConfigValidationError, StoreError } from "../errors.js";
+import { ConfigNotFoundError, StoreError } from "../errors.js";
 import type { SqlClient, TransactionProvider } from "../interfaces.js";
 import { readFeatures, readStore } from "../stores/storeRows.js";
 import type { ProviderRegistry } from "./registry.js";
-import type { PipelineConfig, PipelineConfigVersion } from "./types.js";
-import { validateConfig } from "./validateConfig.js";
+import type { PipelineConfig, PipelineConfigVersion, StoreRecord } from "./types.js";
+import { checkStoreRules, configProviders, validateConfig } from "./validateConfig.js";
 
 export interface PipelineConfigStoreOptions {
   /** A provider, or a per-tenant one (needed with RLS). */
@@ -34,22 +34,7 @@ export class PipelineConfigStore {
   async save(tenantId: string, name: string, config: unknown): Promise<number> {
     const valid = validateConfig(config, this.options.registry);
     return this.locked(tenantId, name, async (client) => {
-      const target = await readStore(client, valid.store);
-      if (!target) throw new StoreError(valid.store, "does not exist");
-      const { chunker } = valid.index;
-      // The built-in chunker takes a segmenter only in token-limit mode; fail here, not at load.
-      if (
-        target.providers.segmenter &&
-        chunker.type === "built-in" &&
-        chunker.options?.chunkSize !== undefined
-      ) {
-        throw new ConfigValidationError([
-          {
-            path: "index.chunker.options.chunkSize",
-            message: 'cannot be used when the store has a segmenter; use "tokenLimit"',
-          },
-        ]);
-      }
+      await this.checkStore(client, valid);
       const [next] = await client.query<{ version: number | string }>(
         `SELECT COALESCE(MAX(version), 0) + 1 AS version FROM rag_pipeline_configs WHERE tenant_id = $1 AND name = $2`,
         [tenantId, name],
@@ -68,13 +53,11 @@ export class PipelineConfigStore {
     await this.locked(tenantId, name, async (client) => {
       const found = await this.select(client, tenantId, name, version);
       if (!found) throw new ConfigNotFoundError(tenantId, name, version);
-      const storeName = found.config.store;
-      const store = await readStore(client, storeName);
-      if (!store) throw new StoreError(storeName, "does not exist");
-      if (store.status !== "ready") throw new StoreError(storeName, "is still loading");
-      if (found.config.database?.fts?.type === "bm25" && !(await readFeatures(client)).bm25) {
-        throw new StoreError(storeName, "needs the BM25 feature, which the database does not have");
-      }
+      // Again here: the row may not come from `save()`, or the registry or store changed since.
+      const config = validateConfig(found.config, this.options.registry);
+      const store = await this.checkStore(client, config);
+      if (store.status !== "ready") throw new StoreError(store.name, "is still loading");
+      await this.checkFeatures(client, config);
       // Deactivate first: the partial unique index allows one active row per (tenant, name).
       await client.query(
         `UPDATE rag_pipeline_configs SET active = false WHERE tenant_id = $1 AND name = $2 AND active`,
@@ -107,6 +90,26 @@ export class PipelineConfigStore {
       ),
     );
     return rows.map(toVersion);
+  }
+
+  private async checkStore(client: SqlClient, config: PipelineConfig): Promise<StoreRecord> {
+    const store = await readStore(client, config.store);
+    if (!store) throw new StoreError(config.store, "does not exist");
+    checkStoreRules(config, this.options.registry, store);
+    return store;
+  }
+
+  private async checkFeatures(client: SqlClient, config: PipelineConfig): Promise<void> {
+    const required = configProviders(config).flatMap(
+      ({ kind, ref }) => this.options.registry.get(kind, ref.type).requiresFeature ?? [],
+    );
+    if (required.length === 0) return;
+    const features = await readFeatures(client);
+    const missing = required.find((feature) => !features[feature]);
+    if (missing) {
+      const message = `needs the "${missing}" feature, which the database does not have`;
+      throw new StoreError(config.store, message);
+    }
   }
 
   private async select(

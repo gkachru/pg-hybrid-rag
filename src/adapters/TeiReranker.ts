@@ -1,5 +1,6 @@
 import type { RerankerProvider } from "../interfaces.js";
 import type { RagResult } from "../types.js";
+import { defineHidden } from "./httpClient.js";
 import { applyScores, postRerank, type RerankHttpConfig } from "./rerankHttp.js";
 
 export interface TeiRerankerConfig extends RerankHttpConfig {
@@ -17,8 +18,11 @@ export interface TeiRerankerConfig extends RerankHttpConfig {
  */
 export class TeiReranker implements RerankerProvider {
   private readonly batchSize: number;
+  /** Hidden from util.inspect and JSON.stringify: it holds the apiKey. */
+  private declare readonly config: TeiRerankerConfig;
 
-  constructor(private readonly config: TeiRerankerConfig) {
+  constructor(config: TeiRerankerConfig) {
+    defineHidden(this, "config", config);
     this.batchSize = config.batchSize ?? 32;
     if (!Number.isInteger(this.batchSize) || this.batchSize < 1) {
       throw new Error(`TeiReranker batchSize must be a positive integer, got ${this.batchSize}`);

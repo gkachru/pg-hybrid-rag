@@ -51,7 +51,9 @@ The same calls work inside a long-running process: `create()` runs in one transa
 
 A table belongs to the role that creates it, and an owner can alter or drop its row-level security policies. An application role that could create store tables could remove tenant isolation on them, and it is the role that handles user requests. Keep table creation on a separate connection, and let `grantTo` give the application role `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the new table and `SELECT` on `rag_stores`.
 
-The setup role needs `CREATE` on the schema. Use the same role that runs `ragMigrate`: later upgrades alter the store tables, which only their owner (or a superuser) can do.
+The setup role needs `CREATE` on the schema and must own `rag_stores`. Use the same role that runs `ragMigrate`: later upgrades alter the store tables, which only their owner (or a superuser) can do.
+
+On PostgreSQL 13 and 14, and on databases upgraded from them, every role can create objects in `public`. Remove that right with `REVOKE CREATE ON SCHEMA public FROM PUBLIC`, then grant `CREATE` to the setup role.
 
 ## 3. Fill the store while it is loading
 
@@ -87,6 +89,16 @@ await stores.finalize("bge_m3");
 
 `finalize()` builds the vector index and sets the status to `ready`. Load the documents first: it refuses an empty table unless you pass `allowEmpty: true`, and an IVFFlat index built on few rows has poor recall. The build blocks writes to this store, not searches, and not other stores. You can override the IVFFlat `lists` value with `{ lists }`.
 
+`finalize()` turns `statement_timeout` off for its transaction. For an IVFFlat index it also raises `maintenance_work_mem` to what the build needs, up to 1024 MB. A build that needs more fails with a `StoreError` naming the amount. To allow it, pass `maintenanceWorkMemMb`, or set `MAINTENANCE_WORK_MEM_MB` for `examples/create-store.ts --finalize`:
+
+```ts
+import type { StoreManager } from "pg-hybrid-rag";
+
+declare const stores: StoreManager;
+
+await stores.finalize("bge_m3", { maintenanceWorkMemMb: 2048 });
+```
+
 ## 5. Activate
 
 ```ts
@@ -112,8 +124,9 @@ declare const trialVersion: number;
 declare const text: string;
 declare const sourceId: string;
 
-const live = await factory.load(tenantId, "help-center");
-const trial = await factory.load(tenantId, "help-center", { version: trialVersion });
+// fresh: a write must not go to a store that another process has just replaced.
+const live = await factory.load(tenantId, "help-center", { fresh: true });
+const trial = await factory.load(tenantId, "help-center", { version: trialVersion, fresh: true });
 
 for (const { indexer } of [live, trial]) {
   await indexer.indexText("article", sourceId, text, { language: "en" });

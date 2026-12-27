@@ -431,6 +431,42 @@ describe("validateConfig: problems", () => {
   });
 });
 
+describe("validateConfig: saved sizes and connection names", () => {
+  it("bounds the search sizes", () => {
+    const limits = { topK: 1000, candidateMultiplier: 100, rerankCandidates: 1000 };
+    expect(() => validateConfig(config(limits), registry)).not.toThrow();
+    for (const [key, max] of Object.entries(limits)) {
+      expect(paths(config({ [key]: max + 1 }))).toEqual([`search.defaults.${key}`]);
+    }
+  });
+
+  it("accepts only a plain connection name", () => {
+    const named = (connection: string) => config({}, { reranker: { ...reranker, connection } });
+    for (const good of ["gpu-1", "A.b_c", "a".repeat(64)]) {
+      expect(() => validateConfig(named(good), registry)).not.toThrow();
+    }
+    for (const bad of ["../../prod/db-admin", "-a", "a b", "a".repeat(65), ""]) {
+      expect(paths(named(bad))).toEqual(["search.reranker.connection"]);
+    }
+  });
+
+  it("reports a custom parse error at options, whatever its text says", () => {
+    const failing = {
+      get: () => ({
+        parse: () => {
+          throw new Error('option "model" is odd');
+        },
+      }),
+    } as unknown as ProviderRegistry;
+    const raw = { ...config(), index: { chunker: { type: "x" } } };
+    expect(() => validateConfig(raw, failing)).toThrow(
+      expect.objectContaining({
+        issues: [{ path: "index.chunker.options", message: 'option "model" is odd' }],
+      }),
+    );
+  });
+});
+
 describe("validateConfig: IVFFlat settings", () => {
   const load = (database: Json) => validateConfig({ ...config(), database }, registry);
   const refused = (database: Json) => paths({ ...config(), database });

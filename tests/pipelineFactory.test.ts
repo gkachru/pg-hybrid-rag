@@ -4,7 +4,6 @@ import { PipelineFactory, type PipelineFactoryConfig } from "../src/config/Pipel
 import { ProviderRegistry } from "../src/config/registry.js";
 import type {
   PipelineConfig,
-  PipelineConfigVersion,
   ProviderContext,
   ProviderKind,
   ProviderRef,
@@ -15,8 +14,6 @@ import { ConfigNotFoundError, ConfigValidationError, StoreError } from "../src/e
 import type { TransactionProvider } from "../src/interfaces.js";
 import { AttributeValidationError } from "../src/metadata/attributes.js";
 import { FilterValidationError } from "../src/metadata/filterSchema.js";
-
-const REAL = process.env.SUPERLITE_REAL === "1";
 
 const segmenter = () => ({
   segment: (t: string) => t,
@@ -61,11 +58,14 @@ function world(): World {
   };
 }
 
-function setup(overrides: Partial<PipelineFactoryConfig> = {}, w: World = world()) {
+function setup(
+  overrides: Partial<PipelineFactoryConfig> = {},
+  w: World = world(),
+  internals: { pendingMs?: number } = {},
+) {
   const created: Array<{ kind: ProviderKind; ctx: ProviderContext; instance: unknown }> = [];
   const failures = { reranker: 0 };
-  const registry = REAL ? new ProviderRegistry() : undefined;
-  const defs = new Map<string, unknown>();
+  const registry = new ProviderRegistry();
   const define = (kind: ProviderKind, type: string, make: (ctx: ProviderContext) => object) => {
     const definition = {
       parse: (o: Record<string, unknown>) => o,
@@ -75,9 +75,8 @@ function setup(overrides: Partial<PipelineFactoryConfig> = {}, w: World = world(
         return instance;
       },
     };
-    defs.set(`${kind}:${type}`, definition);
     // biome-ignore lint/suspicious/noExplicitAny: fake definitions stand in for every kind
-    registry?.register(kind, type, definition as any);
+    registry.register(kind, type, definition as any);
   };
   define("embedder", "fake", () => ({
     embedQuery: async () => [1, 2, 3],
@@ -99,6 +98,7 @@ function setup(overrides: Partial<PipelineFactoryConfig> = {}, w: World = world(
         query: async <T>(text: string, params: unknown[]): Promise<T[]> => {
           sql.push(text);
           if (text.includes("SELECT") && text.includes("rag_stop_words")) return w.stopWords as T[];
+          if (text.includes("FROM rag_synonyms")) return [];
           if (text.includes("SELECT") && text.includes("rag_pipeline_configs")) {
             const version = (params[2] as number | undefined) ?? w.active;
             const config = w.configs.get(version);
@@ -116,6 +116,7 @@ function setup(overrides: Partial<PipelineFactoryConfig> = {}, w: World = world(
           }
           if (text.includes("SELECT") && text.includes("rag_stores")) {
             const s = w.store;
+            if (params[0] !== s.name) return [];
             return [
               {
                 name: s.name,
@@ -141,36 +142,20 @@ function setup(overrides: Partial<PipelineFactoryConfig> = {}, w: World = world(
       }),
   };
 
-  const delegates: PipelineFactoryConfig["delegates"] = REAL
-    ? undefined
-    : {
-        configs: {
-          get: async (tenantId, name, version): Promise<PipelineConfigVersion | null> => {
-            const v = version ?? w.active;
-            const config = w.configs.get(v);
-            if (!config || name !== "help") return null;
-            return { tenantId, name, version: v, config, active: true, createdAt: new Date() };
-          },
-        },
-        readStore: async (_c, name) => (name === w.store.name ? structuredClone(w.store) : null),
-        readFeatures: async () => w.features,
-      };
-
-  const fakeRegistry = {
-    get: (kind: ProviderKind, type: string) => defs.get(`${kind}:${type}`),
-  } as unknown as ProviderRegistry;
-
   const warnings: string[] = [];
-  const factory = new PipelineFactory({
-    registry: registry ?? fakeRegistry,
-    connections: { gpu: { baseUrl: "http://gpu", apiKey: "secret-key" } },
-    txProvider: tx,
-    logger: { info: () => {}, warn: (_o, msg) => warnings.push(msg) },
-    delegates,
-    ...overrides,
-  });
+  const factory = new PipelineFactory(
+    {
+      registry,
+      connections: { gpu: { baseUrl: "http://gpu", apiKey: "FAKEKEY-gpu" } },
+      txProvider: tx,
+      logger: { info: () => {}, warn: (_o, msg) => warnings.push(msg) },
+      ...overrides,
+    },
+    internals,
+  );
   const count = (kind: ProviderKind) => created.filter((c) => c.kind === kind).length;
-  return { factory, w, created, count, warnings, failures, tx, sql };
+  const reads = (table: string) => sql.filter((q) => q.includes(`FROM ${table}`)).length;
+  return { factory, w, created, count, warnings, failures, tx, sql, reads };
 }
 
 const field = (target: object, name: string) =>
@@ -264,7 +249,7 @@ describe("PipelineFactory", () => {
     expect(error).toBeInstanceOf(ConfigValidationError);
     expect((error as Error).message).toContain("search.reranker.connection");
     expect((error as Error).message).toContain('"gpu-9"');
-    expect((error as Error).message).not.toContain("secret-key");
+    expect((error as Error).message).not.toContain("FAKEKEY");
   });
 
   it("test_async_connection_source", async () => {
@@ -445,10 +430,241 @@ describe("PipelineFactory", () => {
     const registry = {
       get: () => ({ parse: (o: unknown) => o, create: () => ({ id: ++made }) }),
     } as unknown as ProviderRegistry;
-    const build = buildProviders({ registry, connections: (n) => ({ baseUrl: n }) });
+    const build = buildProviders({ registry, connections: (n) => ({ baseUrl: `http://${n}` }) });
     const ref = (connection: string): ProviderRef => ({ type: "x", connection });
     const a = await build.create("embedder", ref("a"), "p");
     expect(await build.create("embedder", ref("a"), "p")).toBe(a);
     expect(await build.create("embedder", ref("b"), "p")).not.toBe(a);
+  });
+
+  it("refuses a row written without save() when it builds a pipeline", async () => {
+    const w = world();
+    w.configs.set(1, {
+      ...CONFIG,
+      extra: true,
+      search: { defaults: { vectorMinScore: 0.4, topK: -5 } },
+    } as unknown as PipelineConfig);
+    const { factory, created } = setup({}, w);
+    const error = await factory.load("t1", "help").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConfigValidationError);
+    expect((error as ConfigValidationError).issues.map((i) => i.path)).toEqual([
+      "extra",
+      "search.defaults.topK",
+    ]);
+    expect(created).toHaveLength(0);
+  });
+
+  it("passes manageTransaction, cjk and embeddingDimensions to the adapter", async () => {
+    const w = world();
+    w.features.cjk = true;
+    const managed = setup({}, w);
+    await (await managed.factory.load("t1", "help")).pipeline.search("refund", { language: "zh" });
+    expect(managed.sql).toContain("BEGIN");
+    expect(managed.sql.some((q) => q.includes("=%"))).toBe(true);
+
+    const unmanaged = setup({ manageTransaction: false });
+    const { pipeline } = await unmanaged.factory.load("t1", "help");
+    await pipeline.search("refund", { language: "en" });
+    expect(unmanaged.sql).not.toContain("BEGIN");
+
+    const narrow = world();
+    narrow.store.dimensions = 4; // the fake embedder returns 3
+    const loaded = await setup({}, narrow).factory.load("t1", "help");
+    await expect(loaded.pipeline.search("refund", { language: "en" })).rejects.toThrow(
+      "dimension mismatch",
+    );
+  });
+
+  it("keeps store rows apart for per-tenant databases only", async () => {
+    const shared = setup();
+    await shared.factory.load("t1", "help");
+    await shared.factory.load("t2", "help");
+    expect(shared.reads("rag_stores")).toBe(1);
+
+    const base = setup();
+    const tx = { withConnection: base.tx.withConnection.bind(base.tx) };
+    const routed = setup({ txProvider: () => tx });
+    await routed.factory.load("t1", "help");
+    await routed.factory.load("t2", "help");
+    expect(base.reads("rag_stores")).toBe(2);
+  });
+
+  it("invalidate() drops providers and store rows", async () => {
+    const { factory, count, reads } = setup();
+    await factory.load("t1", "help");
+    factory.invalidate("t1");
+    await factory.load("t1", "help");
+    expect(reads("rag_stores")).toBe(2);
+    expect(count("embedder")).toBe(1);
+    factory.invalidate();
+    await factory.load("t1", "help");
+    expect(reads("rag_stores")).toBe(3);
+    expect(count("embedder")).toBe(2);
+  });
+
+  it("shares pending loads of the config and store rows", async () => {
+    const { factory, reads } = setup({ cacheTtlMs: 0 });
+    await Promise.all([factory.load("t1", "help"), factory.load("t1", "help")]);
+    expect(reads("rag_pipeline_configs")).toBe(1);
+    expect(reads("rag_stores")).toBe(1);
+  });
+
+  it("fresh reads the active version and store row, and refreshes the cache", async () => {
+    const { factory, w, reads } = setup();
+    const first = await factory.load("t1", "help");
+    expect(await factory.load("t1", "help", { fresh: true })).toBe(first); // same store row
+    expect(reads("rag_stores")).toBe(2);
+
+    w.configs.set(2, CONFIG); // activated by another process
+    w.active = 2;
+    expect((await factory.load("t1", "help")).version).toBe(1);
+    expect((await factory.load("t1", "help", { fresh: true })).version).toBe(2);
+    expect((await factory.load("t1", "help")).version).toBe(2);
+  });
+});
+
+/** Connections whose first lookup stays pending until `release()`. */
+function hangingConnections() {
+  let release = () => {};
+  let calls = 0;
+  const connections = (): Promise<{ baseUrl: string }> | { baseUrl: string } => {
+    if (++calls > 1) return { baseUrl: "http://gpu" };
+    return new Promise((resolve) => {
+      release = () => resolve({ baseUrl: "http://gpu" });
+    });
+  };
+  return { connections, release: () => release() };
+}
+
+describe("a hung load", () => {
+  it("stops being shared, and its late result does not replace the newer one", async () => {
+    const hung = hangingConnections();
+    const { factory, count } = setup({ connections: hung.connections, cacheTtlMs: 0 }, world(), {
+      pendingMs: 20,
+    });
+    const stuck = factory.load("t1", "help");
+    await Bun.sleep(40);
+    const next = await factory.load("t1", "help");
+    expect(next.version).toBe(1);
+    hung.release();
+    expect(await stuck).not.toBe(next);
+    expect(await factory.load("t1", "help")).toBe(next);
+    expect(count("embedder")).toBe(2);
+  });
+
+  /** A factory whose first read of `table` returns its rows only after `release()`. */
+  function hangingRead(table: string, w: World) {
+    let release = () => {};
+    let hung = false;
+    const base = setup({}, w);
+    const tx: TransactionProvider = {
+      withConnection: (fn) =>
+        base.tx.withConnection((client) =>
+          fn({
+            query: async (text, params) => {
+              const rows = await client.query(text, params);
+              if (!hung && text.includes(`FROM ${table}`)) {
+                hung = true;
+                await new Promise<void>((resolve) => {
+                  release = resolve;
+                });
+              }
+              return rows as never;
+            },
+          }),
+        ),
+    };
+    const { factory } = setup({ txProvider: tx }, w, { pendingMs: 20 });
+    return { factory, release: () => release() };
+  }
+
+  it("of an older active version does not drop the newer pipeline", async () => {
+    const w = world();
+    const { factory, release } = hangingRead("rag_pipeline_configs", w);
+    const stuck = factory.load("t1", "help"); // reads version 1, then hangs
+    await Bun.sleep(40);
+    w.configs.set(2, CONFIG);
+    w.active = 2;
+    const next = await factory.load("t1", "help");
+    expect(next.version).toBe(2);
+    release();
+    expect((await stuck).version).toBe(1);
+    expect(await factory.load("t1", "help")).toBe(next);
+  });
+
+  it("with an older store row does not replace the newer pipeline", async () => {
+    const w = world();
+    const { factory, release } = hangingRead("rag_stores", w);
+    const stuck = factory.load("t1", "help");
+    await Bun.sleep(40);
+    w.store = {
+      ...w.store,
+      providers: {
+        ...w.store.providers,
+        embedder: { type: "fake", connection: "gpu", options: {} },
+      },
+    };
+    const next = await factory.load("t1", "help");
+    release();
+    expect(await stuck).not.toBe(next);
+    expect(await factory.load("t1", "help")).toBe(next);
+  });
+});
+
+describe("connections", () => {
+  const registry = new ProviderRegistry();
+  registry.register("embedder", "x", { parse: (o) => o, create: () => ({}) as never });
+
+  const fails = async (connection: unknown, source: () => unknown = () => connection) => {
+    const build = buildProviders({ registry, connections: source as never });
+    const error = await build
+      .create("embedder", { type: "x", connection: "gpu" }, "search.reranker")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConfigValidationError);
+    expect((error as ConfigValidationError).issues[0]?.path).toBe("search.reranker.connection");
+    return (error as Error).message;
+  };
+
+  it("never resolves a name that is not a plain name", async () => {
+    let resolved = 0;
+    const source = () => {
+      resolved++;
+      return { baseUrl: "http://gpu" };
+    };
+    const build = buildProviders({ registry, connections: source });
+    for (const name of ["../../prod/db-admin", "a/b", "", ".hidden", "a".repeat(65)]) {
+      await expect(build.create("embedder", { type: "x", connection: name }, "p")).rejects.toThrow(
+        "p.connection: is not a valid connection name",
+      );
+    }
+    expect(resolved).toBe(0);
+  });
+
+  it("accepts a key with a trailing line break, as read from a secret file", async () => {
+    const registry = new ProviderRegistry();
+    registry.register("embedder", "x", {
+      parse: (options) => options,
+      create: () => ({ embed: async () => [] }),
+    });
+    for (const apiKey of ["FAKEKEY-a\n", "FAKEKEY-a\r\n"]) {
+      const connections = { gpu: { baseUrl: "https://gpu", apiKey } };
+      const build = buildProviders({ registry, connections });
+      await expect(
+        build.create("embedder", { type: "x", connection: "gpu" }, "p"),
+      ).resolves.toBeDefined();
+    }
+  });
+
+  it("refuses a bad base URL or key without repeating it", async () => {
+    for (const baseUrl of [undefined, "gpu:80", "ftp://FAKEKEY-h", "http://u:FAKEKEY-p@gpu"]) {
+      const message = await fails({ baseUrl });
+      expect(message).toContain("baseUrl");
+      expect(message).not.toContain("FAKEKEY");
+    }
+    for (const apiKey of ["FAKEKEY-a\nb", "\nFAKEKEY-a", "FAKEKEY-\u0100", 7, null]) {
+      const message = await fails({ baseUrl: "https://gpu", apiKey });
+      expect(message).toContain("apiKey");
+      expect(message).not.toContain("FAKEKEY");
+    }
   });
 });

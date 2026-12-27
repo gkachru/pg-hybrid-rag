@@ -1,6 +1,6 @@
-import { afterAll, beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { PipelineConfigStore } from "../src/config/PipelineConfigStore.js";
-import * as registryModule from "../src/config/registry.js";
+import { createDefaultRegistry } from "../src/config/registry.js";
 import type { StoreFeatures, StoreRecord } from "../src/config/types.js";
 import { ConfigNotFoundError, ConfigValidationError, StoreError } from "../src/errors.js";
 import type { SqlClient, TransactionProvider } from "../src/interfaces.js";
@@ -28,26 +28,6 @@ function record(name: string): StoreRecord | null {
     status,
     schemaVersion: 1,
   };
-}
-
-// Fakes for T13/T15 by default; SUPERLITE_REAL=1 runs the real modules.
-const REAL = process.env.SUPERLITE_REAL === "1";
-if (!REAL) {
-  const rows = { ...(await import("../src/stores/storeRows.js")) };
-  const validate = { ...(await import("../src/config/validateConfig.js")) };
-  mock.module("../src/stores/storeRows.js", () => ({
-    ...rows,
-    readStore: async (_c: SqlClient, name: string) => record(name),
-    readFeatures: async () => state.features,
-  }));
-  mock.module("../src/config/validateConfig.js", () => ({
-    ...validate,
-    validateConfig: (raw: unknown) => structuredClone(raw),
-  }));
-  afterAll(() => {
-    mock.module("../src/stores/storeRows.js", () => rows);
-    mock.module("../src/config/validateConfig.js", () => validate);
-  });
 }
 
 const valid = {
@@ -82,8 +62,7 @@ function fakeDb(opts: { asString?: boolean } = {}) {
       log.push({ sql, params });
       const [tenant, name, third] = params as [string, string, number];
       const mine = rows.filter((r) => r.tenant_id === tenant && r.name === name);
-      // Real T13 reads (SUPERLITE_REAL=1).
-      if (sql.includes("relrowsecurity")) return [{ ...state.features, ...catalogRow() }];
+      if (sql.includes("relrowsecurity")) return [state.features];
       if (sql.includes("FROM rag_stores")) {
         const s = record(params[0] as string);
         if (!s) return [];
@@ -129,17 +108,15 @@ function fakeDb(opts: { asString?: boolean } = {}) {
   return { rows, log, client, provider };
 }
 
-function catalogRow() {
-  return {
-    relrowsecurity: state.features.rls,
-    relforcerowsecurity: state.features.forceRls,
-    force_rls: state.features.forceRls,
-  };
-}
-
-const registry = REAL
-  ? registryModule.createDefaultRegistry()
-  : new registryModule.ProviderRegistry();
+const registry = createDefaultRegistry();
+registry.register("reranker", "needs-segmenter", {
+  parse: (o) => o,
+  create: () => ({}) as never,
+  check: (_o, { segmenter }) => {
+    if (!segmenter) throw new Error('option "model" needs a store with a segmenter');
+  },
+  requiresFeature: "cjk",
+});
 const make = (db: ReturnType<typeof fakeDb>) =>
   new PipelineConfigStore({ txProvider: db.provider, registry });
 
@@ -259,7 +236,7 @@ describe("PipelineConfigStore", () => {
     await store.save("t", "a", bm25);
     expect((await store.get("t", "a", 1))?.config).toEqual(bm25 as never);
     expect((await store.list("t"))[0]?.config).toEqual(bm25 as never);
-    await expect(store.activate("t", "a", 1)).rejects.toThrow(/BM25/);
+    await expect(store.activate("t", "a", 1)).rejects.toThrow(/bm25/);
   });
 
   it("uses the tenant's provider, filters by tenant_id, and honors manageTransaction: false", async () => {
@@ -283,5 +260,51 @@ describe("PipelineConfigStore", () => {
       expect(q.sql).toContain("tenant_id");
       expect(q.params[0]).toMatch(/^t[12]$/);
     }
+  });
+
+  it("activate refuses a stored config that cannot load, before any UPDATE", async () => {
+    const db = fakeDb();
+    const store = make(db);
+    const bad = [
+      { ...valid, index: { chunker: { type: "not-registered" } } },
+      { ...valid, schemaVersion: 2 },
+      { ...valid, index: { chunker: { type: "built-in", options: { chunkSize: 500 } } } },
+    ];
+    for (const [i, config] of bad.entries()) {
+      // Written without save().
+      db.rows.push({
+        tenant_id: "t",
+        name: "a",
+        version: i + 1,
+        store: "e5",
+        config,
+        active: false,
+        created_at: "2026-12-27T00:00:00.000Z",
+      });
+    }
+    state.segmenter = true; // makes version 3 break the chunker's rule
+    for (const version of [1, 2, 3]) {
+      await expect(store.activate("t", "a", version)).rejects.toThrow(ConfigValidationError);
+    }
+    expect(db.log.some((q) => q.sql.startsWith("UPDATE"))).toBe(false);
+  });
+
+  it("applies a custom provider's check and requiresFeature", async () => {
+    const custom = { ...valid, search: { ...valid.search, reranker: { type: "needs-segmenter" } } };
+    const db = fakeDb();
+    const store = make(db);
+    const error = await store.save("t", "a", custom).catch((e: unknown) => e);
+    expect((error as ConfigValidationError).issues).toEqual([
+      {
+        path: "search.reranker.options",
+        message: 'option "model" needs a store with a segmenter',
+      },
+    ]);
+    state.segmenter = true;
+    await store.save("t", "a", custom);
+    await expect(store.activate("t", "a", 1)).rejects.toThrow('needs the "cjk" feature');
+    state.features = { ...state.features, cjk: true };
+    await store.activate("t", "a", 1);
+    expect(db.rows[0]?.active).toBe(true);
   });
 });

@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SqlClient } from "../src/interfaces.js";
 import { ragMigrate } from "../src/migrate.js";
+import { buildRlsDdl, buildStoresRlsDdl } from "../src/stores/storeDdl.js";
 
 const sqlDir = join(import.meta.dir, "..", "sql");
 const TABLES = "025_pipeline_configs.sql";
 const RLS = "026_pipeline_configs_rls.sql";
+const TRIGGER = "027_trigger_language_cast.sql";
 
 /** The file without `--` comments, whitespace collapsed. */
 function statements(file: string): string {
@@ -28,6 +30,21 @@ async function applied(options: Parameters<typeof ragMigrate>[1]): Promise<strin
   await ragMigrate(client, { sqlDir, ...options });
   return names;
 }
+
+describe("migration 027", () => {
+  it("is applied without options", async () => {
+    const names = await applied({});
+    expect(names.indexOf(TRIGGER)).toBeGreaterThan(names.indexOf(TABLES));
+  });
+
+  it("changes only the cast in the trigger function of 014, and touches no table", () => {
+    const original = statements("014_arabic_fts.sql").match(
+      /CREATE OR REPLACE FUNCTION rag_documents_tsvector_trigger.*?LANGUAGE plpgsql;/,
+    )?.[0];
+    expect(statements(TRIGGER).replace("NEW.language::text", "NEW.language")).toBe(original ?? "");
+    expect(statements(TRIGGER)).toContain("rag_fts_config(NEW.language::text)");
+  });
+});
 
 describe("migrations 025 and 026", () => {
   it("test_025_ungated: applies 025 with no options, after 024", async () => {
@@ -70,6 +87,11 @@ describe("migrations 025 and 026", () => {
     ]) {
       expect(sql).toContain(part);
     }
+  });
+
+  it("026 and the store sync apply the same statements", () => {
+    const sync = [...buildRlsDdl("rag_pipeline_configs", true), ...buildStoresRlsDdl()];
+    expect(statements(RLS)).toBe(sync.map((s) => `${s.replace(/\s+/g, " ")};`).join(" "));
   });
 
   it("enables and forces RLS on rag_pipeline_configs with the empty-tenant policy", () => {

@@ -21,8 +21,8 @@ const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 | `apiKey` | `string` | none | Sent as `Authorization: Bearer <apiKey>`. |
 | `model` | `string` | required | `CohereCompatibleReranker` only. |
 | `batchSize` | `number` | `32` | `TeiReranker` only: maximum texts per request, matching TEI's default `--max-client-batch-size`. Raise it only when the server's limit is higher. Must be a positive integer. |
-| `timeoutMs` | `number` | `5000` | Per request; `0` disables it. |
-| `maxRetries` | `number` | `1` | Retries on 429, 5xx, network errors and timeouts. |
+| `timeoutMs` | `number` | `5000` | Per request; `0` disables it. A timed-out request is not retried. |
+| `maxRetries` | `number` | `1` | Retries on 429, 5xx and network errors. |
 | `retryBaseDelayMs` | `number` | `250` | Base delay for exponential backoff. |
 
 ## Request and response
@@ -38,4 +38,8 @@ const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 
 ## Errors
 
-An `apiKey` that is not a valid HTTP header value throws an `Error` that does not include the key, before any request. A non-OK status throws [`RerankerApiError`](/reference/errors#rerankerapierror), with the key redacted from the response body. A response of another shape, one that scores none of a non-empty input, or one with a bad or repeated `index` or a non-numeric score, throws [`RerankerResponseError`](/reference/errors#rerankerresponseerror), which is not retried. Inside `RagPipeline`, a failed rerank logs a warning and returns the fused results.
+An `apiKey` that is not a valid HTTP header value throws an `Error` that does not include the key, before any request. A non-OK status throws [`RerankerApiError`](/reference/errors#rerankerapierror), with the key redacted from the response body, which is cut to 1 KB. A response of another shape, one that scores none of a non-empty input, or one with a bad or repeated `index` or a non-numeric score, throws [`RerankerResponseError`](/reference/errors#rerankerresponseerror), which is not retried. Inside `RagPipeline`, a failed rerank logs a warning and returns the fused results.
+
+A redirect is refused, so that the query and documents are not sent to another host. A response over 10 MB throws `RerankerResponseError`. Request failures are plain errors without the URL, the key or a `cause`, for example `Reranker request failed (ECONNREFUSED)`.
+
+Because timeouts are not retried, a service that does not answer costs about `timeoutMs` per search, and once per language step with `fallbackLanguages`.

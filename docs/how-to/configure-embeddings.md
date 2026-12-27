@@ -141,7 +141,7 @@ See [Tune relevance](/how-to/tune-relevance) to calibrate it.
 | Failure | Retried | Error thrown |
 | --- | --- | --- |
 | HTTP 429 or 5xx | Yes | `EmbeddingApiError` (has `status`) |
-| Network error or timeout | Yes | The underlying `TypeError` or `AbortError` |
+| Network error or timeout | Yes | A `TypeError` or `AbortError` without the URL or key; see [HTTP adapter errors](/reference/errors#http-adapter-errors) |
 | Other HTTP 4xx (for example 400, 401, 413) | No | `EmbeddingApiError` |
 | HTTP 200 with a body that isn't `{ data: [{ embedding }] }`, the wrong number of embeddings, or bad `index` values | No | `EmbeddingResponseError` |
 

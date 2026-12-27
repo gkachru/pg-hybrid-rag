@@ -50,6 +50,10 @@ export interface ProviderDefinition<K extends ProviderKind, O = unknown> {
   dataOptions?: readonly string[];
   /** True when a config must name a connection. */
   requiresConnection?: boolean;
+  /** Rules that depend on the store, run on save, activate and load. Throws naming the option. */
+  check?(options: O, context: { segmenter: boolean }): void;
+  /** A database feature this provider needs: without it, a config using it cannot be activated. */
+  requiresFeature?: keyof StoreFeatures;
 }
 export interface StoreProviders {
   embedder: ProviderRef;

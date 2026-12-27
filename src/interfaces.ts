@@ -1,4 +1,3 @@
-import type { StoreTable } from "./adapters/tableName.js";
 import type { ValidatedFilter } from "./metadata/filterSchema.js";
 import type {
   Chunk,
@@ -174,6 +173,12 @@ export interface RagDatabase {
       attributes?: string;
     }>,
   ): Promise<void>;
+}
+
+/** A documents table and the prefix of its index names. */
+export interface StoreTable {
+  table: string;
+  indexPrefix: string;
 }
 
 /** Context passed to an FtsStrategy for one FTS-leg execution. */

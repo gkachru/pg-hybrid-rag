@@ -132,7 +132,7 @@ Primary key: `(tenant_id, ns, key)`.
 
 ## rag_stores
 
-One row per [store](/reference/stores), shared by all tenants; it has no row-level security. Created by migration 025.
+One row per [store](/reference/stores), shared by all tenants. Created by migration 025. With RLS, every role with `SELECT` reads it and only the owner writes it.
 
 | Column | Type | Null | Default | Description |
 |--------|------|------|---------|-------------|
@@ -222,7 +222,7 @@ Created only with `rls: true` (migrations 007, 019, 021, 022 and 026). Store tab
 | `rag_metadata_registry` | `rag_metadata_registry_tenant_isolation` |
 | `rag_pipeline_configs` | `rag_pipeline_configs_tenant_isolation` |
 
-Each table has `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY` (migration 021), and one policy for all commands:
+Each table has `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY` (migrations 021 and 026), and one policy for all commands:
 
 ```sql
 USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
@@ -231,6 +231,8 @@ USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::u
 - With no `WITH CHECK` clause, the same expression also checks inserted and updated rows, so a row can only be written for the current tenant.
 - `current_setting(..., true)` returns `NULL` when `app.current_tenant_id` was never set in the session, and an empty string after a transaction-local `set_config(..., true)` has ended. `NULLIF(..., '')` (migration 022) turns the empty string into `NULL`, so in both cases the policy matches no rows instead of raising an error. Before 022, the empty string reached the `::uuid` cast and failed with `invalid input syntax for type uuid`.
 - Because of `FORCE`, the policies also apply to the table owner, so a role that owns the tables must set `app.current_tenant_id` like any other role; without it, queries return no rows. Superusers and roles with `BYPASSRLS` are still exempt. Connect as a role that is subject to the policies.
+
+`rag_stores` has row-level security enabled but not forced, with the policy `rag_stores_read` (`FOR SELECT USING (true)`). With no other policy, only the table owner (and superusers and `BYPASSRLS` roles) can write it.
 
 See [Multi-tenancy and row-level security](/how-to/multi-tenancy-rls).
 

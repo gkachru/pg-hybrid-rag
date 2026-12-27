@@ -157,7 +157,7 @@ await indexer.index("faq", faq.id, faqChunks, "en");
 
 ## Index many sources
 
-Each `index()` call embeds one source's chunks (batched by the embedder) and writes them in one `INSERT`. To index a large corpus, run several sources at a time with a concurrency limit that your embedding server and connection pool can absorb:
+Each `index()` call embeds one source's chunks (batched by the embedder) and writes them in one transaction. More than 6,553 chunks take several `INSERT` statements. To index a large corpus, run several sources at a time with a concurrency limit that your embedding server and connection pool can absorb:
 
 ```ts
 declare const docs: Array<{ id: string; text: string }>;

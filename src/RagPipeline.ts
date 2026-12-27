@@ -56,7 +56,7 @@ import type {
 } from "./types.js";
 import { searchByVector, similarTo } from "./vectorQueries.js";
 
-const DEFAULTS = {
+export const DEFAULTS = {
   topK: 5,
   vectorMinScore: 0.8,
   keywordMinScore: 0.35,

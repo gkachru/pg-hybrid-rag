@@ -1,24 +1,47 @@
 import { BM25_LANGUAGE_GROUPS, bm25LanguagePredicate } from "../adapters/fts/bm25LanguageGroups.js";
-import { assertIdentifier, type StoreTable } from "../adapters/tableName.js";
+import {
+  assertIdentifier,
+  DEFAULT_INDEX_PREFIX,
+  DEFAULT_TABLE,
+  type StoreTable,
+} from "../adapters/tableName.js";
 import type { StoreFeatures } from "../config/types.js";
 import { StoreError } from "../errors.js";
 
-const STORE_NAME = /^[a-z][a-z0-9_]{0,29}$/;
+export const STORE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,29}$/;
+/** The reserved name of the store that is `rag_documents` itself. */
+export const DEFAULT_STORE = "default";
 /** pgvector's limit for an indexed `vector` column. */
-const MAX_DIMENSIONS = 2000;
+export const MAX_DIMENSIONS = 2000;
+/** Layout that `buildCreateDdl` produces: the highest version in the store sync's upgrades. */
+export const LAYOUT_VERSION = 1;
 
 /**
- * Advisory lock on the set of stores: `create()` holds it shared while it reads the features and
- * adds its row, and the store sync takes it exclusively to list the rows.
+ * Advisory lock on the set of stores: `create()` and `finalize()` hold it shared from reading the
+ * features until their row is committed, and the store sync takes it exclusively to list the rows.
  */
 export const STORES_LOCK = "pg-hybrid-rag:stores";
 
+/** Advisory lock on one store: held by every write to its row or table layout. */
+export function storeLockKey(name: string): string {
+  return `pg-hybrid-rag:store:${name}`;
+}
+
 /** Table and index prefix of a named store. `default` is reserved for `rag_documents`. */
 export function storeTable(name: string): StoreTable {
-  if (!STORE_NAME.test(name) || name === "default") {
-    throw new StoreError(name, 'name must match ^[a-z][a-z0-9_]{0,29}$ and must not be "default"');
+  if (!STORE_NAME_PATTERN.test(name) || name === DEFAULT_STORE) {
+    throw new StoreError(
+      name,
+      `name must match ${STORE_NAME_PATTERN.source} and must not be "${DEFAULT_STORE}"`,
+    );
   }
   return { table: `rag_documents_${name}`, indexPrefix: `rs_${name}_` };
+}
+
+/** Table and index prefix of any store, including `default`. */
+export function resolveStoreTable(name: string): StoreTable {
+  if (name === DEFAULT_STORE) return { table: DEFAULT_TABLE, indexPrefix: DEFAULT_INDEX_PREFIX };
+  return storeTable(name);
 }
 
 /**
@@ -84,6 +107,15 @@ export function buildRlsDdl(table: string, force: boolean): string[] {
   ];
 }
 
+/** Everyone may read `rag_stores`, only its owner may write it. As in migration 026. */
+export function buildStoresRlsDdl(): string[] {
+  return [
+    "ALTER TABLE rag_stores ENABLE ROW LEVEL SECURITY",
+    "DROP POLICY IF EXISTS rag_stores_read ON rag_stores",
+    "CREATE POLICY rag_stores_read ON rag_stores FOR SELECT USING (true)",
+  ];
+}
+
 /** RLS, CJK and BM25 statements for the enabled features, RLS first. Safe to run again. */
 export function buildFeatureDdl(target: StoreTable, features: StoreFeatures): string[] {
   const table = assertIdentifier(target.table);
@@ -132,4 +164,23 @@ export function buildVectorIndexDdl(
 export function listsForRows(rows: number): number {
   if (rows > 1_000_000) return Math.ceil(Math.sqrt(rows));
   return Math.max(100, Math.ceil(rows / 1000));
+}
+
+/**
+ * maintenance_work_mem, in MB, that pgvector's ivfflat build checks for (ivfbuild.c, ivfkmeans.c):
+ * the k-means sample, three sets of centers, and the distance bounds. An upper bound, because
+ * pgvector takes a smaller sample from a small table.
+ */
+export function ivfflatMemoryMb(dimensions: number, lists: number): number {
+  const samples = Math.max(lists * 50, 10_000);
+  const vectorBytes = Math.ceil((8 + 4 * dimensions) / 8) * 8;
+  const arrayHeaders = 1024;
+  const bytes =
+    (samples + 3 * lists) * vectorBytes +
+    // Per sample: closest center, upper bound, and a lower bound for every center
+    4 * samples * (2 + lists) +
+    // Per center: its count and two distances, and its distance to every other center
+    4 * lists * (3 + lists) +
+    arrayHeaders;
+  return Math.ceil(bytes / (1024 * 1024));
 }

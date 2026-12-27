@@ -18,6 +18,9 @@ type Definition<K extends ProviderKind> = ProviderDefinition<K, Options>;
 
 /** Tokens per chunk when a segmenter is set and the config names no size. */
 const DEFAULT_SEGMENTED_TOKEN_LIMIT = 512;
+/** `Chunker`'s own default size and overlap, which the overlap limit has to assume. */
+const DEFAULT_CHUNK_SIZE = 512;
+const DEFAULT_OVERLAP = 75;
 
 function define<K extends ProviderKind>(
   spec: Record<string, OptionSpec>,
@@ -45,11 +48,14 @@ const count: OptionSpec = { type: "integer", min: 1 };
 const nonNegative: OptionSpec = { type: "integer", min: 0 };
 /** setTimeout fires immediately for delays above 2^31-1 ms. */
 const delayMs: OptionSpec = { type: "integer", min: 0, max: 2_147_483_647 };
+// The limits below keep a saved config from asking for unbounded work. Classes built directly
+// in code are not limited.
 const requestOptions: Record<string, OptionSpec> = {
   timeoutMs: delayMs,
-  maxRetries: nonNegative,
-  retryBaseDelayMs: delayMs,
+  maxRetries: { type: "integer", min: 0, max: 10 },
+  retryBaseDelayMs: { type: "integer", min: 0, max: 60_000 },
 };
+const batchSize: OptionSpec = { type: "integer", min: 1, max: 2048 };
 
 // The casts below are safe: `parseOptions` has checked each option against the spec.
 
@@ -58,8 +64,8 @@ const embedder = defineRemote<"embedder">(
     model,
     queryPrefix: { type: "string", required: true, allowEmpty: true },
     documentPrefix: { type: "string", required: true, allowEmpty: true },
-    batchSize: count,
-    concurrency: count,
+    batchSize,
+    concurrency: { type: "integer", min: 1, max: 64 },
     ...requestOptions,
   },
   (options, { baseUrl, apiKey = "" }) =>
@@ -83,7 +89,21 @@ const chunker: Definition<"chunker"> = {
     if (options.chunkSize !== undefined && options.tokenLimit !== undefined) {
       throw new Error('options "chunkSize" and "tokenLimit" cannot both be set');
     }
+    // A larger overlap repeats most of each chunk in the next. `tokenLimit` itself is the size in
+    // characters for a language without a ratio, the smallest it can give.
+    const { chunkSize, tokenLimit, overlap } = options as Record<string, number | undefined>;
+    const size = chunkSize ?? tokenLimit ?? DEFAULT_CHUNK_SIZE;
+    if ((overlap ?? DEFAULT_OVERLAP) * 2 > size) {
+      const message = `option "overlap" (default ${DEFAULT_OVERLAP}) must be at most half of the chunk size ${size}`;
+      throw new OptionsError([{ option: "overlap", message }]);
+    }
     return options;
+  },
+  check(options, { segmenter }) {
+    if (segmenter && options.chunkSize !== undefined) {
+      const message = 'cannot be used when the store has a segmenter; use "tokenLimit"';
+      throw new OptionsError([{ option: "chunkSize", message }]);
+    }
   },
   create(options, { segmenter }) {
     const { chunkSize, tokenLimit, overlap } = options as {
@@ -169,7 +189,7 @@ export function registerBuiltIns(registry: ProviderRegistry): void {
     "reranker",
     "tei",
     defineRemote<"reranker">(
-      { batchSize: count, ...requestOptions },
+      { batchSize, ...requestOptions },
       (options, connection) => new TeiReranker({ ...options, ...connection }),
     ),
   );
@@ -197,7 +217,7 @@ export function registerBuiltIns(registry: ProviderRegistry): void {
   registry.register(
     "fts",
     "bm25",
-    define<"fts">({}, () => new Bm25Fts()),
+    define<"fts">({}, () => new Bm25Fts(), { requiresFeature: "bm25" }),
   );
   registry.register("filterModel", "openai-compatible", filterModel);
   registry.register(
@@ -218,7 +238,8 @@ export function eldDefinition(eld: EldLike): ProviderDefinition<"languageDetecto
     parse(raw) {
       const options = parseOptions(raw, spec);
       if ((options.languages as string[]).length === 0) {
-        throw new Error('option "languages" must not be empty');
+        const message = 'option "languages" must not be empty';
+        throw new OptionsError([{ option: "languages", message }]);
       }
       return options;
     },

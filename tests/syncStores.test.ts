@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { StoreFeatures } from "../src/config/types.js";
 import type { SqlClient, TransactionProvider } from "../src/interfaces.js";
 import { ragMigrate } from "../src/migrate.js";
+import { buildRlsDdl, buildStoresRlsDdl } from "../src/stores/storeDdl.js";
 import { syncStores, type WithConnection } from "../src/stores/syncStores.js";
 
 const none: StoreFeatures = {
@@ -46,7 +47,16 @@ interface Catalog {
   indexes?: string[];
 }
 
-function fakeDb(stores: Store[] | null, failOn?: string, catalog: Catalog = {}) {
+const SHARED_TABLES = ["rag_pipeline_configs", "rag_stores"];
+const SHARED_DONE: Catalog = { rls: true, forced: true, policy: true };
+
+function fakeDb(
+  stores: Store[] | null,
+  failOn?: string,
+  catalog: Catalog = {},
+  shared: Record<string, Catalog> = {},
+  onLock?: (key: string) => void,
+) {
   const log: Array<{ sql: string; params: unknown[] }> = [];
   const client: SqlClient = {
     // biome-ignore lint/suspicious/noExplicitAny: test fake
@@ -56,8 +66,11 @@ function fakeDb(stores: Store[] | null, failOn?: string, catalog: Catalog = {}) 
       if (sql.includes("to_regclass('rag_stores')")) {
         return [{ reg: stores === null ? null : "rag_stores" }];
       }
+      if (sql.includes("pg_advisory_xact_lock")) onLock?.(params[0] as string);
       if (sql.includes("FROM pg_class c WHERE c.oid = to_regclass($1)")) {
-        const { rls = false, forced = false, policy = false } = catalog;
+        const table = params[0] as string;
+        const state = SHARED_TABLES.includes(table) ? (shared[table] ?? SHARED_DONE) : catalog;
+        const { rls = false, forced = false, policy = false } = state;
         return [{ rls, forced, policy }];
       }
       if (sql.includes("FROM pg_index")) {
@@ -224,13 +237,17 @@ describe("syncStores", () => {
     expect(lookup?.params).toEqual(["rag_documents_a"]);
   });
 
-  it("lists the stores under the lock create() shares", async () => {
+  it("lists the stores after waiting for the lock create() shares", async () => {
     const db = fakeDb([ready("a")]);
     await syncStores(db.withConn, true);
     const list = db.sql().findIndex((s) => s.startsWith("SELECT name FROM rag_stores"));
-    expect(db.sql()[list - 2]).toBe("BEGIN");
-    expect(db.sql()[list - 1]).toBe("SELECT pg_advisory_xact_lock(hashtext($1))");
-    expect(db.log[list - 1]?.params).toEqual(["pg-hybrid-rag:stores"]);
+    // Read after the locking transaction: under repeatable read its snapshot predates the lock
+    expect(db.sql().slice(list - 3, list)).toEqual([
+      "BEGIN",
+      "SELECT pg_advisory_xact_lock(hashtext($1))",
+      "COMMIT",
+    ]);
+    expect(db.log[list - 2]?.params).toEqual(["pg-hybrid-rag:stores"]);
   });
 
   it("RLS reaches the other stores when one table cannot be isolated", async () => {
@@ -253,7 +270,49 @@ describe("syncStores", () => {
     expect(ddl[1]).toContain("rs_a_content_bigm");
   });
 
+  it("takes no store's lock when nothing is pending", async () => {
+    features = { ...none, rls: true, forceRls: true };
+    const locks: string[] = [];
+    const db = fakeDb([ready("a")], undefined, SHARED_DONE, {}, (key) => locks.push(key));
+    await syncStores(db.withConn, true);
+    expect(locks).toEqual(["pg-hybrid-rag:stores"]);
+  });
+
+  it("checks again under the store's lock", async () => {
+    features = { ...none, cjk: true };
+    const catalog: Catalog = { indexes: [] };
+    // Whoever held the lock before us built the index
+    const db = fakeDb([ready("a")], undefined, catalog, {}, (key) => {
+      if (key === "pg-hybrid-rag:store:a") catalog.indexes = ["rs_a_content_bigm"];
+    });
+    await syncStores(db.withConn, true);
+    expect(db.sql().filter((s) => /^(ALTER|CREATE|DROP|UPDATE)/.test(s))).toEqual([]);
+  });
+
+  it("isolates the shared tables, even without stores", async () => {
+    features = { ...none, rls: true };
+    const missing = { rag_pipeline_configs: {}, rag_stores: {} };
+    const db = fakeDb([], undefined, {}, missing);
+    await syncStores(db.withConn, true);
+    const ddl = db.sql().filter((s) => /^(ALTER|CREATE|DROP)/.test(s));
+    expect(ddl).toEqual([...buildRlsDdl("rag_pipeline_configs", true), ...buildStoresRlsDdl()]);
+  });
+
+  it("leaves the shared tables alone without RLS on rag_documents", async () => {
+    const db = fakeDb([], undefined, {}, { rag_pipeline_configs: {}, rag_stores: {} });
+    await syncStores(db.withConn, true);
+    expect(db.sql().filter((s) => /^(ALTER|CREATE|DROP)/.test(s))).toEqual([]);
+  });
+
+  it("isolates the stores when a shared table cannot be", async () => {
+    features = { ...none, rls: true };
+    const db = fakeDb([ready("a")], "ALTER TABLE rag_stores ENABLE", {}, { rag_stores: {} });
+    await expect(syncStores(db.withConn, true)).rejects.toThrow("boom");
+    expect(db.sql()).toContain("ALTER TABLE rag_documents_a ENABLE ROW LEVEL SECURITY");
+  });
+
   it("uses one transaction per store, and none when not transactional", async () => {
+    features = { ...none, cjk: true };
     const stores = [ready("a"), ready("b")];
     const tx = fakeDb(stores);
     await syncStores(tx.withConn, true);
@@ -262,7 +321,7 @@ describe("syncStores", () => {
     expect(tx.sql().filter((s) => s === "COMMIT")).toHaveLength(3);
     const bare = fakeDb(stores);
     await syncStores(bare.withConn, false);
-    expect(bare.sql()).not.toContain("BEGIN");
+    expect(bare.sql().some((s) => /^(BEGIN|SET TRANSACTION)/.test(s))).toBe(false);
   });
 });
 
