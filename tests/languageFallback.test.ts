@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import type {
   LanguageDetector,
   QueryTranslator,
@@ -396,6 +396,20 @@ describe("language fallback chain", () => {
         expect(calls[1].query).toBe("bonjour");
         expect(diagnostics.languageFallback?.steps[1].translation).toBe("error");
         expect(warn).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it("gives the translator 1500 ms by default", async () => {
+      const { pipeline } = setup(
+        { ar: { vector: [["ar-1", 0.9]] } },
+        { queryTranslator: { translate: async () => "t" } },
+      );
+      const timer = spyOn(globalThis, "setTimeout");
+      try {
+        await pipeline.search("Bonjour", OPTS);
+        expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([1500]);
+      } finally {
+        timer.mockRestore();
       }
     });
 

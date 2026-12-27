@@ -223,14 +223,13 @@ const pipeline = new RagPipeline({
     model: "your-fast-model",
     apiKey,
   }),
-  queryTranslationTimeoutMs: 1000, // the default, 500, is too short for many hosted models
 });
 ```
 
 - A translated query is in the language of the content, so its scores are not lower. Do not loosen the threshold for it: with `reranker: 0.05`, translated queries got a wrong answer to 28% of the unanswerable questions, against 14% with `0.5`, for the same share of correct answers.
 - It adds one translation call and one embedding call per fallback step, and nothing when the query's own language answers. Steps run one after another, so a search that reaches a second fallback waits for two translations.
-- If translation fails or exceeds `queryTranslationTimeoutMs` (default `500`), that step uses the original query and logs a warning.
-- Measure your model's latency and set the timeout above it. In a test of 7,200 calls to a small hosted model (Gemini 3.5 Flash Lite through OpenRouter), about one in five finished within 500 ms and 94% within 1,000 ms. With the default timeout, most of those steps would have searched with the original query.
+- If translation fails or exceeds `queryTranslationTimeoutMs` (default `1500`), that step uses the original query and logs a warning.
+- Measure your model's latency before you change the timeout. In a test of 7,200 calls to a small hosted model (Gemini 3.5 Flash Lite through OpenRouter), about one in five finished within 500 ms, 94% within 1,000 ms and over 99% within 1,500 ms.
 - The user's query text is sent to the translation service. Check that your data policy allows it.
 - To use another service, implement `QueryTranslator`: `translate(query, { from, to, signal })` returns the translated text. `from` is `null` when the query's language is unknown.
 

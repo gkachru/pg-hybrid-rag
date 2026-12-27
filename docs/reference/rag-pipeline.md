@@ -52,7 +52,7 @@ A pipeline is bound to one tenant. Create one per tenant, or one per request.
 | `languageDetector` | `LanguageDetector` | none | Detects the query language for searches with `language: "auto"`. See [`EldLanguageDetector`](/reference/utilities#eldlanguagedetector). |
 | `languageDetectionTimeoutMs` | `number` | `500` | Deadline in milliseconds for `languageDetector`. On expiry the language is treated as unknown. `0` disables it. |
 | `queryTranslator` | `QueryTranslator` | none | Translates the query for each `fallbackLanguages` step in another language. See [`OpenAiCompatibleTranslator`](/reference/utilities#openaicompatibletranslator). |
-| `queryTranslationTimeoutMs` | `number` | `500` | Deadline in milliseconds per `queryTranslator` call. On expiry the original query is used. `0` disables it. |
+| `queryTranslationTimeoutMs` | `number` | `1500` | Deadline in milliseconds per `queryTranslator` call. On expiry the original query is used. `0` disables it. |
 
 The interfaces are described on [Interfaces](/reference/interfaces).
 

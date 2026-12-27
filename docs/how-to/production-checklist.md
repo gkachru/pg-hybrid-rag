@@ -38,7 +38,7 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 - **Embedder.** `OpenAiCompatibleEmbedder` defaults to a 30-second timeout and 2 retries. Lower the timeout for the search path if needed. See [Configure embeddings](/how-to/configure-embeddings).
 - **Filter model.** 10-second request timeout and 1 retry by default, bounded by the pipeline's 3-second `filterTimeoutMs`.
 - **Language detector.** Bounded by `languageDetectionTimeoutMs` (500 ms by default). It runs before the first search, so a slow detector delays every `language: "auto"` query.
-- **Query translator.** Bounded by `queryTranslationTimeoutMs` (500 ms by default) per fallback language. Many hosted language models are slower than that; set it from measured latency, or the translations are silently skipped. See [Translate the query](/how-to/multilingual-search#translate-the-query).
+- **Query translator.** Bounded by `queryTranslationTimeoutMs` (1.5 seconds by default) per fallback language, one after another, so a search that reaches a second fallback can wait 3 seconds for translations. Set it from your model's measured latency: translations that miss the deadline are skipped, with only a logged warning. See [Translate the query](/how-to/multilingual-search#translate-the-query).
 - **Reranker and segmenter.** The library sets no timeout on your providers; set one in each.
 - **Search legs fail fast.** Any leg's error fails the whole search. Your caller decides whether to retry or show an error.
 

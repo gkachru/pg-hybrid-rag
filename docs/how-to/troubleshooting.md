@@ -99,7 +99,7 @@ for (const step of fallback?.steps ?? []) {
 
 `steps[].translation` is `error`, and the log says "Query translation failed; searching with the original query".
 
-- **The model is slower than the timeout.** This is the usual cause with hosted language models: the default `queryTranslationTimeoutMs` is `500`. Measure your model and raise it, for example to `1000`.
+- **The model is slower than the timeout.** The default `queryTranslationTimeoutMs` is `1500`. Measure your model's latency; use a faster model, or raise the timeout if your users can wait.
 - **The endpoint returns an error.** The warning's `error` field holds the status and response.
 
 `not_requested` means no translator is configured, or the step is in the query's own language.

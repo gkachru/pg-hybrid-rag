@@ -138,7 +138,7 @@ export interface RagPipelineConfig {
    * steps search with the original query. Adds a translation and an embedding call per such step.
    */
   queryTranslator?: QueryTranslator;
-  /** Deadline in ms per `queryTranslator` call; on expiry the original query is used. Default 500; `0` disables. */
+  /** Deadline in ms per `queryTranslator` call; on expiry the original query is used. Default 1500; `0` disables. */
   queryTranslationTimeoutMs?: number;
 }
 
@@ -237,7 +237,7 @@ export class RagPipeline {
     this.languageDetector = config.languageDetector;
     this.languageDetectionTimeoutMs = config.languageDetectionTimeoutMs ?? 500;
     this.queryTranslator = config.queryTranslator;
-    this.queryTranslationTimeoutMs = config.queryTranslationTimeoutMs ?? 500;
+    this.queryTranslationTimeoutMs = config.queryTranslationTimeoutMs ?? 1500;
     // An unset/NaN limit would make every comparison false and silently disable that limit.
     for (const [name, value] of Object.entries(config.filterLimits ?? {})) {
       if (!(Number.isInteger(value) && (value as number) > 0)) {
