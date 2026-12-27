@@ -237,9 +237,46 @@ export interface MetadataCatalogProvider {
   invalidate(tenantId: string): void;
 }
 
+/**
+ * Identifies the language of a query for `language: "auto"`. Confidence scales differ between
+ * tools, so the detector itself decides when it is unsure and returns null; the search then starts
+ * at the first fallback language. Return codes your documents are indexed with ("es", not "spa").
+ */
+export interface LanguageDetector {
+  detect(
+    query: string,
+    ctx: {
+      tenantId: string;
+      /** Aborted when `languageDetectionTimeoutMs` expires. */
+      signal?: AbortSignal;
+    },
+  ): string | null | Promise<string | null>;
+}
+
+/**
+ * Translates a query into the language of a fallback step. The translation feeds that step's
+ * embedding, reranker and lexical legs. When it throws, returns blank text or times out, the
+ * original query is used instead.
+ */
+export interface QueryTranslator {
+  translate(
+    query: string,
+    ctx: {
+      tenantId: string;
+      /** The query's language code, or null when unknown. */
+      from: string | null;
+      /** The step's language code. */
+      to: string;
+      /** Aborted when `queryTranslationTimeoutMs` expires; cancel in-flight work on it. */
+      signal?: AbortSignal;
+    },
+  ): Promise<string>;
+}
+
 /** Context passed to a filter model alongside the query and catalog. */
 export interface FilterModelContext {
   tenantId: string;
+  /** The query's language. When `language: "auto"` could not tell, the first language searched. */
   language: string;
   /** Aborted when the pipeline's `filterTimeoutMs` deadline expires; cancel in-flight work on it. */
   signal?: AbortSignal;

@@ -1,6 +1,6 @@
 # Search across languages
 
-This guide shows how to search a corpus that holds more than one language: setting the query language, scoping or widening the search across document languages, normalizing text, detecting a query's language, and adding a Postgres stemmer for a language the library does not map yet.
+This guide shows how to search a corpus that holds more than one language: setting the query language, scoping or widening the search across document languages, falling back to other languages, normalizing text, detecting a query's language, and adding a Postgres stemmer for a language the library does not map yet.
 
 For why full-text search works per language while the vector leg can cross languages, see [Language processing](/explanation/language-processing).
 
@@ -94,7 +94,135 @@ Know its limits before you rely on it:
 - Text that is at least half Han characters, with no kana or Hangul, returns `zh`. Kana means `ja` and Hangul means `ko`, even mixed with Latin text.
 - Mixed Devanagari and Latin text returns `hinglish`. No stemmer is mapped to that code, and no document is indexed with it unless you do so. Map it to a code you index (for example `hi`) before you use it as a filter.
 
-Prefer a language you already know, such as the user's locale or the language of the page they are on, and use detection as a fallback.
+Prefer a language you already know, such as the user's locale or the language of the page they are on, and use detection as a fallback. To tell apart languages that share a script, plug in a [language detector](#detect-the-language).
+
+## Fall back to other languages
+
+Use this when users ask in any language but your content exists in only some of them. `fallbackLanguages` searches one language at a time: first the query's own language, then each fallback in order. The search stops at the first language with a good enough match and returns only that language's results.
+
+```ts
+const { results, diagnostics } = await pipeline.searchWithDiagnostics(
+  "comment activer l'itinérance",
+  {
+    language: "fr", // or "auto", see below
+    fallbackLanguages: ["ar", "en"], // regional first, then global
+    vectorMinScore: 0.3,
+    minMatch: { vector: 0.55, keyword: 0.9 },
+    fallbackMinMatch: { vector: 0.45 },
+  },
+);
+
+console.log(diagnostics.languageFallback?.matchedLanguage); // "fr", "ar", "en" or null
+```
+
+What to expect:
+
+- Results below the threshold are dropped. If French has two good matches and `topK` is 5, you get two results; the search does not top up from Arabic.
+- If no language has a match, the result is an empty list.
+- Each step uses that language's stemming, normalization, segmentation and index routing.
+- A base code covers its regional variants on the [mapped list](/reference/languages#language-codes) (`"es"` searches `es`, `es-ES` and `es-MX`). A regional code covers itself and its base (`"en-US"` searches `en-US` and `en`).
+- A regional code that is not on the mapped list is stemmed differently from its base, so it gets its own step first: `"pt-BR"` searches `pt-BR`, then `pt` and `pt-PT`. A base code does not cover such variants: use `["pt", "pt-BR"]` to search both.
+- Each extra step adds a database search, and a rerank when `rerank` is on. The query is embedded once unless it is translated.
+
+### Set the thresholds
+
+Vector search always returns its nearest chunks, relevant or not, so `minMatch` is what makes the chain move on. It is required.
+
+| Field | Compared with | Notes |
+| --- | --- | --- |
+| `reranker` | The reranker's score | When it is set and reranking succeeds, it decides alone. |
+| `vector` | Raw cosine similarity | A result passes on `vector` or `keyword`. At least one of the two is required, because they decide when reranking is off or fails. |
+| `keyword` | Raw keyword-leg score | A high value such as `0.9` lets exact codes and product names through. |
+
+A result found only by the full-text leg never counts as a match, because full-text scores have no fixed scale.
+
+`fallbackMinMatch` overrides `minMatch`, field by field, for steps in a language other than the query's, and for every step when the query's language is unknown. Set it: correct matches score much lower across languages.
+
+`vectorMinScore` and `keywordMinScore` still apply first, so they must not be above the thresholds. The default `vectorMinScore` of `0.8` is too high for most embedders here; the search throws if it exceeds `minMatch.vector`.
+
+Starting points for `BAAI/bge-m3` and `BAAI/bge-reranker-v2-m3`:
+
+| Setup | Query's language | Other languages |
+| --- | --- | --- |
+| With reranking (recommended) | `reranker: 0.5` | `reranker: 0.05` |
+| Vector only, encyclopedia-style text | `vector: 0.55` | `vector: 0.45` |
+| Vector only, FAQ content with questions indexed | `vector: 0.65` | Not measured |
+
+::: warning Calibrate on your own content
+These values come from a simulation on public question-answering data and two FAQ sets, using the vector and reranker scores only. Vector scores separate good matches from bad ones only moderately, and the right value depends on the content. Run a sample of real queries, including some your content cannot answer, and compare `diagnostics.languageFallback.steps[].topScores` between the two groups. Set the thresholds high for that run (for example `vector: 1, reranker: 1`), so that no step matches and every language reports its scores.
+:::
+
+### Detect the language
+
+Set `language: "auto"` and give the pipeline a `languageDetector`. The library has no runtime dependencies, so you install the detector. `EldLanguageDetector` wraps the [`eld`](https://www.npmjs.com/package/eld) package (2.1.0 or later):
+
+<!-- no-check -->
+```ts
+import { eld } from "eld/large";
+import { EldLanguageDetector, RagPipeline } from "pg-hybrid-rag";
+
+const pipeline = new RagPipeline({
+  tenantId,
+  db,
+  embedder,
+  languageDetector: new EldLanguageDetector({ eld, languages: ["en", "ar", "th", "es"] }),
+});
+
+await pipeline.search(query, {
+  language: "auto",
+  fallbackLanguages: ["ar", "en"],
+  vectorMinScore: 0.3,
+  minMatch: { vector: 0.55, keyword: 0.9 },
+});
+```
+
+List only the languages you expect; short queries are easily mistaken for a close language otherwise. When the detector is unsure, as with "iPhone 15", the search starts at the first fallback.
+
+Detection of short queries is never fully reliable. Pass a known `language`, such as the user's locale, whenever you have one. Keep your global language in `fallbackLanguages`, so that a wrong guess still reaches it. Hindi or Arabic typed in Latin letters is detected as some other language, often with high confidence; use your own detector for that.
+
+Any object with a `detect` method works:
+
+```ts
+import type { LanguageDetector } from "pg-hybrid-rag";
+
+declare const classify: (text: string) => Promise<{ language: string; confidence: number }>;
+
+const languageDetector: LanguageDetector = {
+  async detect(text) {
+    const { language, confidence } = await classify(text);
+    return confidence > 0.8 ? language : null; // null = unsure
+  },
+};
+```
+
+Return the codes your documents are indexed with: `es`, not `spa`. Detection runs before the first search, so a slow detector delays every `"auto"` query. `languageDetectionTimeoutMs` (default `500`) bounds it.
+
+### Translate the query
+
+With a multilingual embedder the original query already finds content in other languages. A `queryTranslator` improves this: each step in another language then uses the translated query for the embedding, the lexical legs and the reranker. In the simulation above, translation raised the share of correct answers from a fallback language from 66% to 87% with reranking. It used human translations, so expect less from a machine translator.
+
+```ts
+import { OpenAiCompatibleTranslator, RagPipeline } from "pg-hybrid-rag";
+
+declare const apiKey: string;
+
+const pipeline = new RagPipeline({
+  tenantId,
+  db,
+  embedder,
+  queryTranslator: new OpenAiCompatibleTranslator({
+    baseUrl: "https://api.example.com/v1",
+    model: "your-fast-model",
+    apiKey,
+  }),
+  queryTranslationTimeoutMs: 500,
+});
+```
+
+- It adds one translation call and one embedding call per fallback step, and nothing when the query's own language answers.
+- If translation fails or exceeds `queryTranslationTimeoutMs` (default `500`), that step uses the original query and logs a warning.
+- The user's query text is sent to the translation service. Check that your data policy allows it.
+- To use another service, implement `QueryTranslator`: `translate(query, { from, to, signal })` returns the translated text. `from` is `null` when the query's language is unknown.
 
 ## Normalize text for lexical matching
 

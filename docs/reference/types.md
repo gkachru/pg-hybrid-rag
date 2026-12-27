@@ -278,6 +278,8 @@ See [CachingMetadataCatalog](/reference/metadata-catalog) for registration behav
 | `OpenAiCompatibleEmbedderConfig` | [Embedder](/reference/embedder) |
 | `CachingStopWordsLoaderConfig`, `CachingSynonymLoaderConfig` | [Loaders](/reference/loaders) |
 | `CachingMetadataCatalogConfig`, `OpenAiCompatibleFilterModelConfig` | [Metadata catalog](/reference/metadata-catalog) |
+| `LanguageFallbackDiagnostics`, `LanguageStepDiagnostics`, `MatchThresholds` | [RagPipeline](/reference/rag-pipeline#searchwithdiagnostics) |
+| `EldLanguageDetectorConfig`, `EldLike`, `OpenAiCompatibleTranslatorConfig` | [Utilities](/reference/utilities) |
 | `MigrateOptions` | [Migrations](/reference/migrations#migrateoptions) |
 | `LanguageRecommendation`, `ArabicNormalizeOptions`, `IntlSegmenterAdapterConfig`, `SearchFilters`, `BuiltFilters` | [Utilities](/reference/utilities) |
 | Provider interfaces (`SqlClient`, `EmbeddingProvider`, ...) | [Interfaces](/reference/interfaces) |

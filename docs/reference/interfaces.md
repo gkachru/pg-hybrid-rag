@@ -29,6 +29,8 @@ import type {
 | [`RagTracer`](#ragtracer), [`RagSpan`](#ragspan) | `RagPipeline` (optional) | None (no-op default) |
 | [`MetadataCatalogProvider`](#metadatacatalogprovider) | `RagPipeline` with `autoFilter` | `CachingMetadataCatalog` |
 | [`FilterModelProvider`](#filtermodelprovider), [`FilterModelContext`](#filtermodelcontext) | `RagPipeline` with `autoFilter` | `OpenAiCompatibleFilterModel` |
+| [`LanguageDetector`](#languagedetector) | `RagPipeline` with `language: "auto"` | `EldLanguageDetector` |
+| [`QueryTranslator`](#querytranslator) | `RagPipeline` with `fallbackLanguages` (optional) | `OpenAiCompatibleTranslator` |
 
 ## Database access
 
@@ -355,7 +357,7 @@ interface MetadataCatalogProvider {
 | Field | Type | Description |
 |-------|------|-------------|
 | `tenantId` | `string` | Tenant being searched. |
-| `language` | `string` | Resolved query language. |
+| `language` | `string` | Resolved query language. When `language: "auto"` could not tell, the first language searched. |
 | `signal` | `AbortSignal` (optional) | Aborted when the pipeline's `filterTimeoutMs` deadline expires. Cancel in-flight work when it fires. |
 
 ### FilterModelProvider
@@ -375,6 +377,36 @@ Turns a query into a filter expression. `RagPipeline` passes the raw query strin
 | A valid expression | `"applied"` | ANDed with the explicit filter. |
 | An invalid expression | `"invalid"` | Dropped with a warning. |
 | Throws, or misses the `filterTimeoutMs` deadline | `"error"` | Dropped with a warning; the search continues. |
+
+## Language fallback
+
+### LanguageDetector
+
+<!-- no-check -->
+```ts
+interface LanguageDetector {
+  detect(
+    query: string,
+    ctx: { tenantId: string; signal?: AbortSignal },
+  ): string | null | Promise<string | null>;
+}
+```
+
+Identifies the language of the raw query. Return a code your documents are indexed with, or `null` when unsure. Blank, malformed and `und` values count as `null`. `signal` is aborted when `languageDetectionTimeoutMs` expires. If `detect` throws or times out, the search logs a warning and starts at the first fallback language.
+
+### QueryTranslator
+
+<!-- no-check -->
+```ts
+interface QueryTranslator {
+  translate(
+    query: string,
+    ctx: { tenantId: string; from: string | null; to: string; signal?: AbortSignal },
+  ): Promise<string>;
+}
+```
+
+Translates the raw query into `to`, the language of a fallback step. `from` is `null` when the query's language is unknown. `signal` is aborted when `queryTranslationTimeoutMs` expires. If `translate` throws, returns blank text or times out, the step uses the original query and logs a warning.
 
 ## Related
 

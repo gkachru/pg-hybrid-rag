@@ -1,6 +1,6 @@
 # Utilities
 
-This page documents the exported functions, constants and small classes that are not covered on a class page: language helpers, query-text helpers, fusion functions, SQL helpers for custom adapters, and `IntlSegmenterAdapter`. `RagPipeline` and `RagIndexer` call most of these internally; you need them directly only when you build a custom pipeline, database adapter or FTS strategy.
+This page documents the exported functions, constants and small classes that are not covered on a class page: language helpers, query-text helpers, fusion functions, SQL helpers for custom adapters, `IntlSegmenterAdapter`, `EldLanguageDetector` and `OpenAiCompatibleTranslator`. `RagPipeline` and `RagIndexer` call most of these internally; you need them directly only when you build a custom pipeline, database adapter or FTS strategy.
 
 ```ts
 import {
@@ -142,6 +142,33 @@ const rec = recommendForLanguage("de-DE");
 // { embedder: "BAAI/bge-m3", dimensions: 1024, maxTokens: 8192, vectorMinScore: 0.4,
 //   stemming: "german", needsNormalization: false, isCjk: false }
 ```
+
+### EldLanguageDetector
+
+<!-- no-check -->
+```ts
+new EldLanguageDetector(config: { eld: EldLike; languages: string[] })
+```
+
+Implements [`LanguageDetector`](/reference/interfaces#languagedetector) with the `eld` package (2.1.0 or later), which you install and pass in from a preloaded entry point such as `eld/large`. `languages` lists the ISO 639-1 codes to choose between. The constructor throws if it is empty or holds a code `eld` does not support, and it creates its own `eld` instance, so your shared one keeps its settings. `detect(text)` returns the code, or `null` when `eld` reports the result as unreliable.
+
+### OpenAiCompatibleTranslator
+
+<!-- no-check -->
+```ts
+new OpenAiCompatibleTranslator(config: OpenAiCompatibleTranslatorConfig)
+```
+
+Implements [`QueryTranslator`](/reference/interfaces#querytranslator) by posting to `${baseUrl}/chat/completions` with `temperature: 0`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `baseUrl`, `model` | `string` | required | API base and model name. |
+| `apiKey` | `string` | none | Sent as `Authorization: Bearer <apiKey>`. |
+| `maxTokens` | `number` | unset | Sent as `max_tokens` when set. Must be a positive integer. |
+| `systemPrompt` | `string` | built-in prompt | Replaces the instructions. The source and target languages are still appended. |
+
+It makes one attempt and has no timeout of its own. `RagPipeline` bounds it with `queryTranslationTimeoutMs`; pass `ctx.signal` when you call it directly. Throws [`TranslatorApiError`](/reference/errors#translatorapierror) or [`TranslatorResponseError`](/reference/errors#translatorresponseerror).
 
 ## Query text
 

@@ -33,6 +33,8 @@ All classes extend `Error` and set `name` to the class name, so `instanceof` and
 | [`EmbeddingResponseError`](#embeddingresponseerror) | `OpenAiCompatibleEmbedder` | none | No |
 | [`FilterModelApiError`](#filtermodelapierror) | `OpenAiCompatibleFilterModel` | `status: number` | For 429 and 5xx |
 | [`FilterModelResponseError`](#filtermodelresponseerror) | `OpenAiCompatibleFilterModel` | none | No |
+| [`TranslatorApiError`](#translatorapierror) | `OpenAiCompatibleTranslator` | `status: number` | For 429 and 5xx |
+| [`TranslatorResponseError`](#translatorresponseerror) | `OpenAiCompatibleTranslator` | none | No |
 
 ## AttributeFiltersUnsupportedError
 
@@ -150,6 +152,18 @@ Fields: `message`, `name`.
 
 Retry: no, and the filter model does not retry it. Inside `RagPipeline` it is handled like `FilterModelApiError`: the search continues without a generated filter.
 
+## TranslatorApiError
+
+Module: `src/adapters/OpenAiCompatibleTranslator.ts`.
+
+Thrown by `OpenAiCompatibleTranslator.translate` when the endpoint returns a non-2xx HTTP status, held in `status`. `message` is `Translator API error <status>: <response body>`. The translator makes one attempt. Inside `RagPipeline` this error does not fail the search: the step uses the original query.
+
+## TranslatorResponseError
+
+Module: `src/adapters/OpenAiCompatibleTranslator.ts`.
+
+Thrown when a successful response has no text in `choices[0].message.content`. Inside `RagPipeline` it is handled like `TranslatorApiError`.
+
 ## CapabilityUnsupportedError
 
 Module: `src/errors.ts`.
@@ -182,7 +196,10 @@ These are thrown as plain `Error` (or `AggregateError`), so match them by messag
 |-----------|------|---------------------|
 | `RagPipeline.search` | Neither `language` nor a single-entry `languages` is set. | `RagPipeline.search requires an explicit query language` |
 | `RagPipeline.search` | `autoFilter: true` without both `filterModel` and `metadataCatalog`. | `autoFilter requires both` |
-| `new RagPipeline` | `filterTimeoutMs` is negative, non-finite, or above 2147483647. | `filterTimeoutMs must be` |
+| `RagPipeline.search` | `fallbackLanguages`, `minMatch`, `fallbackMinMatch` or `language: "auto"` is invalid, incomplete or combined with `languages`. | The name of the option |
+| `new RagPipeline` | `filterTimeoutMs`, `languageDetectionTimeoutMs` or `queryTranslationTimeoutMs` is negative, non-finite, or above 2147483647. | `<name> must be` |
+| `new EldLanguageDetector` | `languages` is empty or holds a code `eld` does not support. | `EldLanguageDetector: languages` |
+| `new OpenAiCompatibleTranslator` | `maxTokens` is set and not a positive integer. | `OpenAiCompatibleTranslator: maxTokens must be` |
 | `new RagPipeline` | A `filterLimits` value is not a positive integer. | `filterLimits.<name> must be a positive integer` |
 | `RagIndexer.index` | The embedder returned a different number of vectors than chunks. | `Embedder returned` |
 | `PostgresRagDatabase.hybridSearch` | One or more search legs failed. Thrown as `AggregateError` after all three legs settle; `errors` holds each leg's original error. | `hybridSearch: <n> of 3 search legs failed` |

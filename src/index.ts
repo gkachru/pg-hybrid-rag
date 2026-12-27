@@ -6,6 +6,8 @@ export type { CachingStopWordsLoaderConfig } from "./adapters/CachingStopWordsLo
 export { CachingStopWordsLoader } from "./adapters/CachingStopWordsLoader.js";
 export type { CachingSynonymLoaderConfig } from "./adapters/CachingSynonymLoader.js";
 export { CachingSynonymLoader } from "./adapters/CachingSynonymLoader.js";
+export type { EldLanguageDetectorConfig, EldLike } from "./adapters/EldLanguageDetector.js";
+export { EldLanguageDetector } from "./adapters/EldLanguageDetector.js";
 export { Bm25Fts } from "./adapters/fts/Bm25Fts.js";
 export { TsvectorFts } from "./adapters/fts/TsvectorFts.js";
 export type { IntlSegmenterAdapterConfig } from "./adapters/IntlSegmenter.js";
@@ -22,6 +24,12 @@ export {
   FilterModelResponseError,
   OpenAiCompatibleFilterModel,
 } from "./adapters/OpenAiCompatibleFilterModel.js";
+export type { OpenAiCompatibleTranslatorConfig } from "./adapters/OpenAiCompatibleTranslator.js";
+export {
+  OpenAiCompatibleTranslator,
+  TranslatorApiError,
+  TranslatorResponseError,
+} from "./adapters/OpenAiCompatibleTranslator.js";
 export type { PostgresRagDatabaseOptions } from "./adapters/PostgresRagDatabase.js";
 export { PostgresRagDatabase } from "./adapters/PostgresRagDatabase.js";
 export type { BuiltFilters, SearchFilters } from "./adapters/sqlHelpers.js";
@@ -43,8 +51,10 @@ export type {
   FilterModelProvider,
   FtsContext,
   FtsStrategy,
+  LanguageDetector,
   MetadataCatalogProvider,
   Normalizer,
+  QueryTranslator,
   RagDatabase,
   RagLogger,
   RagSpan,
@@ -118,7 +128,10 @@ export type {
   FusionMethod,
   FusionNormalizer,
   HybridSearchParams,
+  LanguageFallbackDiagnostics,
+  LanguageStepDiagnostics,
   LegName,
+  MatchThresholds,
   MetadataCatalog,
   NearDuplicate,
   NearDuplicateOptions,

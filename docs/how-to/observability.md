@@ -26,6 +26,8 @@ Messages the library logs:
 | `warn` | Reranker failed, falling back to RRF results | `RagPipeline` | `tenantId`, `error` |
 | `warn` | Generated metadata filter failed validation; dropped | `RagPipeline` | `tenantId`, `status`, `errors` |
 | `warn` | Filter model failed; searching without a generated filter | `RagPipeline` | `tenantId`, `status`, `errors` |
+| `warn` | Language detection failed; starting at the first fallback language | `RagPipeline` | `tenantId`, `error` |
+| `warn` | Query translation failed; searching with the original query | `RagPipeline` | `tenantId`, `language`, `error` |
 | `debug` | Search returned 0 results | `RagPipeline` | `tenantId`, `query` |
 | `debug` | Search completed | `RagPipeline` | `tenantId`, `resultCount`, `vectorCandidates`, `keywordCandidates`, `ftsCandidates`, `rerankerApplied`, `rerankInputCount`, `stopWordsApplied`, `synonymsApplied` |
 | `info` | Documents indexed | `RagIndexer` | `tenantId`, `sourceType`, `sourceId`, `chunks` |
@@ -122,7 +124,7 @@ The same pattern works for `RerankerProvider`, `FilterModelProvider` and `Transa
 
 ## Read search diagnostics
 
-`searchWithDiagnostics()` returns the results together with a `diagnostics` object that reports how metadata filters were handled. It takes the same options as `search()`.
+`searchWithDiagnostics()` returns the results together with a `diagnostics` object that reports how metadata filters and the language fallback were handled. It takes the same options as `search()`.
 
 ```ts
 const { results, diagnostics } = await pipeline.searchWithDiagnostics(query, {
@@ -149,6 +151,7 @@ logger.info(
 | `generatedFilterStatus` | `not_requested`, `none`, `applied`, `invalid` or `error` |
 | `generatedFilterErrors` | Validation or error messages; present only for `invalid` and `error` |
 | `retriedWithoutGeneratedFilter` | `true` when an applied generated filter emptied every leg and the search ran again without it |
+| `languageFallback` | With `fallbackLanguages`: the query language, each language tried with its top scores, and the one that answered |
 
 The status values are explained in [Generate filters from the query](/how-to/auto-filter#search-with-autofilter).
 

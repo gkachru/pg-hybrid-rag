@@ -27,6 +27,19 @@ export interface RagResult {
   legRanks?: Partial<Record<LegName, number>>;
 }
 
+/**
+ * Minimum scores for a result to count as a match in a language fallback chain. Scales are
+ * model-specific: calibrate them on your own content.
+ */
+export interface MatchThresholds {
+  /** Minimum raw cosine similarity (`legScores.vector`). */
+  vector?: number;
+  /** Minimum raw keyword-leg score (`legScores.keyword`); lets exact codes and names through. */
+  keyword?: number;
+  /** Minimum reranker score, in the reranker's own units. Decides alone when reranking ran. */
+  reranker?: number;
+}
+
 /** Options for RAG search. */
 export interface RagSearchOptions {
   topK?: number;
@@ -88,10 +101,31 @@ export interface RagSearchOptions {
   /** Drop results scoring below this fraction of the top result (0–1). */
   minRelevance?: number;
   /**
+   * Document languages to search in order, one at a time, when the query's own language has no
+   * match, e.g. `["ar", "en"]`. The search stops
+   * at the first language with a result that reaches `minMatch` and returns only those results; it
+   * returns `[]` when no language has one. "es" also covers es-ES and es-MX; a regional code also
+   * covers its base code.
+   * Requires `minMatch`; cannot be combined with `languages`.
+   */
+  fallbackLanguages?: string[];
+  /**
+   * What counts as a match. Required with `fallbackLanguages`. With a `reranker` threshold and a
+   * successful rerank, the reranker score decides; otherwise a result passes on `vector` or
+   * `keyword`, so at least one of those two is required.
+   */
+  minMatch?: MatchThresholds;
+  /**
+   * Overrides for `minMatch`, field by field, when the searched language is not the query's (or
+   * the query's is unknown). Correct cross-language matches score lower than same-language ones.
+   */
+  fallbackMinMatch?: MatchThresholds;
+  /**
    * Language code for FTS stemming and keyword search (e.g. 'en', 'en-US', 'fr-FR').
    * Required: set this, or pass a single-entry `languages` filter (which is then used as the
    * query language). `search()` throws if neither is provided — there is no default, so a
    * non-English corpus is never silently stemmed/scoped as English.
+   * With `fallbackLanguages`, `"auto"` detects it with the pipeline's `languageDetector`.
    */
   language?: string;
   /** Optional normalizer for abbreviation expansion before search. */
@@ -331,6 +365,38 @@ export interface SearchDiagnostics {
   generatedFilterStatus: "not_requested" | "none" | "applied" | "invalid" | "error";
   generatedFilterErrors?: string[];
   retriedWithoutGeneratedFilter: boolean;
+  /** Present when the search used `fallbackLanguages`. */
+  languageFallback?: LanguageFallbackDiagnostics;
+}
+
+/** One language searched by a fallback chain. */
+export interface LanguageStepDiagnostics {
+  /** Code used to process the query for this step. */
+  language: string;
+  /** Document language codes searched. */
+  languages: string[];
+  /** `error`: the translator failed or timed out, and the original query was used. */
+  translation: "not_requested" | "applied" | "error";
+  translatedQuery?: string;
+  /**
+   * Best score seen per scorer, for calibrating `minMatch`. Taken before `minMatch` is applied,
+   * except that without a `reranker` threshold only results that passed it are reranked.
+   */
+  topScores: MatchThresholds;
+  /** Results returned by this step, after `minMatch` and `topK`. */
+  matchCount: number;
+}
+
+/** How a language fallback chain ran. */
+export interface LanguageFallbackDiagnostics {
+  /** The query's language code, or null when detection was unsure or failed. */
+  queryLanguage: string | null;
+  /** `explicit`: the caller passed a code. `unknown`: the detector was unsure. */
+  detection: "explicit" | "detected" | "unknown" | "error";
+  /** Languages searched, in order. */
+  steps: LanguageStepDiagnostics[];
+  /** `language` of the step that answered, or null when none did. */
+  matchedLanguage: string | null;
 }
 
 /** How a source reference is turned into query vector(s). */

@@ -64,7 +64,7 @@ A stemmer is language-specific: English rules applied to a French word produce a
 - With `TsvectorFts`, the query is stemmed with the query language's configuration and compared against every row's `tsvector`. Rows in other languages can still match where stems happen to coincide (names, numbers, shared loanwords), but stemmed matches across languages are unreliable.
 - With `Bm25Fts`, the leg is explicitly restricted to rows whose language belongs to the query language's group, because each BM25 index is built for one language group. Rows in other groups never reach the BM25 leg. Every language without its own stemmed group (Arabic, Thai, Chinese and so on) shares one `simple` group, so a query in one of those languages still sees rows in the others.
 
-This is why `search` requires a language. Cross-language retrieval comes from the other two legs. The vector leg matches across languages if your embedding model is multilingual, and the trigram leg has no language at all. To restrict all three legs to certain languages, use the `languages` filter. See [Search multilingual content](/how-to/multilingual-search).
+This is why `search` requires a language. Cross-language retrieval comes from the other two legs. The vector leg matches across languages if your embedding model is multilingual, and the trigram leg has no language at all. To restrict all three legs to certain languages, use the `languages` filter. To search several languages with each one's own stemming, use `fallbackLanguages`, which runs one search per language in order and stops at the first good match. See [Search multilingual content](/how-to/multilingual-search).
 
 ## Stop words
 

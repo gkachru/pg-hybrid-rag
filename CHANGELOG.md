@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Ordered language fallback: `search(query, { fallbackLanguages, minMatch, fallbackMinMatch })`
+  searches the query's language, then each fallback, and returns the results of the first language
+  with a match at or above the threshold. No schema or SQL changes.
+- `language: "auto"` with a pluggable `LanguageDetector` (`languageDetector`,
+  `languageDetectionTimeoutMs`). `EldLanguageDetector` wraps the `eld` package, which you install.
+- Optional `QueryTranslator` (`queryTranslator`, `queryTranslationTimeoutMs`) that translates the
+  query for fallback steps. `OpenAiCompatibleTranslator` is included.
+- `SearchDiagnostics.languageFallback`: detected language, languages tried with their top scores,
+  and the one that answered.
+
+### Behavior notes
+
+- `language: "auto"` is now reserved: it throws without `fallbackLanguages`. Searches that do not
+  use the new options behave as before.
+
 ## 0.7.0
 
 ### Added

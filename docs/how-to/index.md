@@ -27,7 +27,7 @@ have the basics working. If you're new to the library, start with the
 
 | Guide | Task |
 |---|---|
-| [Search multilingual content](/how-to/multilingual-search) | Search content in one or many languages. |
+| [Search multilingual content](/how-to/multilingual-search) | Search content in one or many languages, with ordered fallback between them. |
 | [Search Chinese, Japanese, Korean and Thai](/how-to/cjk-and-segmentation) | Handle scripts without spaces between words. |
 | [Filter by metadata](/how-to/filter-by-metadata) | Restrict results with typed attribute filters. |
 | [Generate filters from the query](/how-to/auto-filter) | Let a language model derive a filter from the query text. |
