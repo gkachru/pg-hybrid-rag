@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased (0.8.0)
+
+### Added
+
+- Stored pipeline configs: `PipelineConfigStore` saves versioned per-tenant index and search configs
+  in Postgres, and `PipelineFactory` builds a matching indexer and search pipeline from a tenant ID
+  and a config name. Activating an older version rolls back.
+- Provider registry: `createDefaultRegistry()`; an app registers its own implementations by name.
+- Stores: `StoreManager` creates one documents table per embedding model (`create`, `finalize`,
+  `adopt`, `update`, `get`), so one database can hold models with different dimensions.
+- `CohereCompatibleReranker` and `TeiReranker`. `TeiReranker` splits large inputs into requests of
+  `batchSize` (default 32).
+- Saved configs can set `index.attributeLimits` and `search.filterLimits`.
+- Optional `table` on `PostgresRagDatabase` and `CachingMetadataCatalog`, `chunker` and
+  `indexText()` on `RagIndexer`, and `searchDefaults` on `RagPipeline`.
+- Migrations 025 (`rag_stores`, `rag_pipeline_configs`) and 026 (RLS, only with `rls`).
+  `ragMigrate` then applies newly enabled features to every store table, and still tries to when
+  a migration fails.
+
+### Upgrade notes for existing clients
+
+Stores and configs are optional.
+
+| Your setup | Effect of upgrading |
+|---|---|
+| Uses the classes directly | None. No new required option, and the same SQL on `rag_documents` |
+| Runs `ragMigrate` | Two new empty tables. No change to `rag_documents`, no backfill, no long lock |
+| Applies the SQL files with your own tool | 025 and 026 are needed only to use stores and configs |
+| Custom `RagDatabase`, embedder, reranker or chunker | None. Those interfaces do not change |
+| Custom `FtsStrategy` | None on `rag_documents`; declare `supportsCustomTable` to use it with another store |
+| Old and new library versions on one migrated database | Both work; old versions never read the new tables |
+
+A `^0.7.x` range does not pick up 0.8.0 automatically.
+
 ## 0.7.5
 
 ### Added

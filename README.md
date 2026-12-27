@@ -90,6 +90,7 @@ await indexer.index("product", productId, chunks, "en"); // productId: a UUID st
 | Export and retention | Keyset-paginated embedding export (`RagExporter`) and batched deletion of old rows (`deleteOlderThan`) | [Export vectors](https://gkachru.github.io/pg-hybrid-rag/how-to/export-vectors), [Retention](https://gkachru.github.io/pg-hybrid-rag/how-to/retention) |
 | Multi-tenancy | `tenant_id` on every table, with optional forced row-level security | [Isolate tenants with RLS](https://gkachru.github.io/pg-hybrid-rag/how-to/multi-tenancy-rls) |
 | Optional extensions | VectorChord (`vchordrq`), pg_textsearch BM25 and pg_bigm, each gated by a `ragMigrate` flag | [BM25](https://gkachru.github.io/pg-hybrid-rag/how-to/bm25), [Vector index](https://gkachru.github.io/pg-hybrid-rag/how-to/tune-vector-index), [CJK and Thai](https://gkachru.github.io/pg-hybrid-rag/how-to/cjk-and-segmentation) |
+| Stored pipelines | Optional versioned index and search configs saved in Postgres, and one table per embedding model | [Saved pipelines](https://gkachru.github.io/pg-hybrid-rag/how-to/saved-pipelines), [Multiple embedding models](https://gkachru.github.io/pg-hybrid-rag/how-to/multiple-embedding-models) |
 | Migrations | `ragMigrate` applies the bundled SQL migrations, atomically per file when given a `TransactionProvider` | [Migrations](https://gkachru.github.io/pg-hybrid-rag/reference/migrations) |
 
 ## Language support
@@ -129,7 +130,7 @@ The [`examples/`](examples/) directory contains reference implementations:
 - No job queue: use your own (pg-boss, BullMQ, etc.)
 - No text builders: domain-specific text generation stays in consumer apps
 - No CRUD routes: admin APIs for stop words and synonyms are consumer concerns
-- No config loading: tenant settings and feature flags are consumer concerns
+- No app config loading: tenant settings and feature flags are consumer concerns (stored pipeline configs cover index and search settings only)
 - No NLP dependencies: stemming is delegated to Postgres
 
 ---

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SqlClient, TransactionProvider } from "./interfaces.js";
+import { syncStores } from "./stores/syncStores.js";
 
 export interface MigrateOptions {
   /** Apply RLS policies (migration 007). Default: false. */
@@ -205,6 +206,10 @@ export async function ragMigrate(
   );
   const appliedSet = new Set(applied.map((r) => r.name));
 
+  // Only a sqlDir with the rag_stores migration (applied now or earlier) can have stores.
+  const storesMigration = "025_pipeline_configs.sql";
+  const hasStores = appliedSet.has(storesMigration) || filesToApply.includes(storesMigration);
+
   // Apply pending migrations — one withConnection scope (and one transaction) per file.
   for (const file of filesToApply) {
     if (appliedSet.has(file)) continue;
@@ -236,6 +241,14 @@ export async function ragMigrate(
         }
         throw err;
       }
+    }).catch(async (err) => {
+      // An earlier file may have just enabled RLS on rag_documents: still isolate the stores.
+      // Best effort; the migration error is the one to report.
+      if (hasStores) await syncStores(withConn, transactional).catch(() => {});
+      throw err;
     });
   }
+
+  // Stores created at runtime get newly enabled features and layout upgrades.
+  if (hasStores) await syncStores(withConn, transactional);
 }

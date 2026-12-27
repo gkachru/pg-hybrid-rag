@@ -1,3 +1,5 @@
+import { assertIdentifier, DEFAULT_INDEX_PREFIX } from "../tableName.js";
+
 /** A BM25 partial-index language group: one Postgres text_config + the language codes it covers. */
 export interface Bm25LanguageGroup {
   config: string;
@@ -32,10 +34,9 @@ export function bm25SupportedLanguages(): string[] {
  * Must stay in sync with the index names in sql/011_pg_textsearch.sql.
  * Used by Bm25Fts to pass explicitly to to_bm25query() (required by pg_textsearch >=1.0).
  */
-export function bm25IndexName(language: string): string {
+export function bm25IndexName(language: string, indexPrefix = DEFAULT_INDEX_PREFIX): string {
   const group = BM25_LANGUAGE_GROUPS.find((g) => g.languages.includes(language));
-  if (group) return `idx_rag_bm25_${group.languages[0]}`;
-  return "idx_rag_bm25_simple";
+  return assertIdentifier(`${indexPrefix}bm25_${group ? group.languages[0] : "simple"}`);
 }
 
 /**

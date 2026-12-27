@@ -51,3 +51,46 @@ export class InvalidCursorError extends Error {
     this.name = "InvalidCursorError";
   }
 }
+
+/** Thrown by pipeline-config validation. `issues` lists every problem, each with a JSON path. */
+export class ConfigValidationError extends Error {
+  readonly issues: Array<{ path: string; message: string }>;
+  constructor(issues: Array<{ path: string; message: string }>) {
+    super(
+      `Invalid pipeline config: ${issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`,
+    );
+    this.name = "ConfigValidationError";
+    this.issues = issues;
+  }
+}
+
+/** Thrown when a provider type is not registered for its kind. */
+export class UnknownProviderError extends Error {
+  constructor(kind: string, type: string, registered: string[]) {
+    const list = registered.length > 0 ? registered.join(", ") : "none";
+    super(`No ${kind} named "${type}" is registered. Registered: ${list}`);
+    this.name = "UnknownProviderError";
+  }
+}
+
+/** Thrown for store-level failures (missing, loading, mismatched or invalid stores). */
+export class StoreError extends Error {
+  readonly store: string;
+  constructor(store: string, reason: string) {
+    super(`Store "${store}": ${reason}`);
+    this.name = "StoreError";
+    this.store = store;
+  }
+}
+
+/** Thrown when a pipeline config is not found for a tenant (no active version, or no such version). */
+export class ConfigNotFoundError extends Error {
+  constructor(tenantId: string, name: string, version?: number) {
+    super(
+      version === undefined
+        ? `No active config "${name}" for tenant ${tenantId}`
+        : `No version ${version} of config "${name}" for tenant ${tenantId}`,
+    );
+    this.name = "ConfigNotFoundError";
+  }
+}

@@ -1,5 +1,6 @@
 import type { VectorSearchParams } from "../types.js";
 import { buildFilters } from "./sqlHelpers.js";
+import { assertIdentifier, DEFAULT_TABLE } from "./tableName.js";
 
 /**
  * Most reference chunks that reference mode "all" runs a nearest-neighbour scan for. Each reference
@@ -37,7 +38,9 @@ export const MAX_REFERENCE_CHUNKS = 20;
 export function buildReferenceVectorSql(
   p: VectorSearchParams,
   iterative: boolean,
+  table = DEFAULT_TABLE,
 ): { sql: string; params: unknown[] } {
+  const source = assertIdentifier(table);
   const ref = p.reference;
   if (!ref) throw new Error("buildReferenceVectorSql requires params.reference");
 
@@ -76,14 +79,14 @@ export function buildReferenceVectorSql(
 
   const neighbours = iterative
     ? `SELECT id, embedding <=> ${vecSource}.ref_emb AS distance
-          FROM rag_documents
+          FROM ${source}
           WHERE tenant_id = $1
             ${exclude}
             ${f.clause}
           ORDER BY embedding <=> ${vecSource}.ref_emb
           LIMIT $${limIdx}`
     : `SELECT id, 1 - (embedding <=> ${vecSource}.ref_emb) AS score
-          FROM rag_documents
+          FROM ${source}
           WHERE tenant_id = $1
             AND 1 - (embedding <=> ${vecSource}.ref_emb) >= $${minIdx}
             ${exclude}
@@ -96,7 +99,7 @@ export function buildReferenceVectorSql(
   const sql = `
 WITH ref AS MATERIALIZED (
   SELECT id AS ref_id, embedding AS ref_emb, chunk_index
-  FROM rag_documents
+  FROM ${source}
   WHERE tenant_id = $1
     AND source_type = $2
     AND source_id = $3::uuid
@@ -116,7 +119,7 @@ LEFT JOIN LATERAL (
   ORDER BY max(${scoreExpr}) DESC, n.id
   LIMIT $${limIdx}
 ) h ON true
-LEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1
+LEFT JOIN ${source} d ON d.id = h.id AND d.tenant_id = $1
 ORDER BY h.score DESC NULLS LAST, h.id
 `;
   return { sql, params };

@@ -7,7 +7,11 @@ import { buildReferenceVectorSql } from "./vectorRefSql.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type SqlBuilder = (p: VectorSearchParams, iterative: boolean) => { sql: string; params: unknown[] };
+type SqlBuilder = (
+  p: VectorSearchParams,
+  iterative: boolean,
+  table?: string,
+) => { sql: string; params: unknown[] };
 
 /** SQL builders, injectable so tests can fake them. */
 export interface VectorSqlBuilders {
@@ -47,8 +51,8 @@ export async function vectorSearch(
   }
 
   const { sql, params } = p.reference
-    ? builders.reference(p, ctx.iterative)
-    : builders.vectorOnly(p, ctx.iterative);
+    ? builders.reference(p, ctx.iterative, ctx.table)
+    : builders.vectorOnly(p, ctx.iterative, ctx.table);
   const gucs = ctx.vectorGucs();
 
   const rows = await ctx.txProvider.withConnection((client) =>

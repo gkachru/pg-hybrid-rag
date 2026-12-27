@@ -1,4 +1,5 @@
 import type { ExportVectorsParams } from "../types.js";
+import { assertIdentifier, DEFAULT_TABLE } from "./tableName.js";
 
 /** Parse pgvector text output (`[1,2.5,...]`) into numbers; throws on anything non-finite or malformed. */
 export function parseVector(text: string): number[] {
@@ -27,7 +28,11 @@ export function parseVector(text: string): number[] {
  *    `= ANY(array)` predicate cannot be served in `created_at` order and re-sorts the whole window);
  *  - no types (all of the tenant): idx_rag_tenant_created (tenant, created_at, id), migration 024.
  */
-export function buildExportSql(p: ExportVectorsParams): { sql: string; params: unknown[] } {
+export function buildExportSql(
+  p: ExportVectorsParams,
+  table = DEFAULT_TABLE,
+): { sql: string; params: unknown[] } {
+  const source = assertIdentifier(table);
   const params: unknown[] = [p.tenantId];
   const add = (v: unknown): string => {
     params.push(v);
@@ -55,7 +60,7 @@ export function buildExportSql(p: ExportVectorsParams): { sql: string; params: u
   const limit = add(p.limit);
 
   const candidates = (extra?: string): string =>
-    `SELECT id, created_at FROM rag_documents
+    `SELECT id, created_at FROM ${source}
     WHERE ${[...where, ...(extra ? [extra] : [])].join("\n      AND ")}
     ORDER BY created_at, id
     LIMIT ${limit}`;
@@ -75,7 +80,7 @@ export function buildExportSql(p: ExportVectorsParams): { sql: string; params: u
 FROM (
   ${page}
 ) p
-JOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1
+JOIN ${source} d ON d.id = p.id AND d.tenant_id = $1
 ORDER BY p.created_at, p.id
 LIMIT ${limit}`;
   return { sql, params };

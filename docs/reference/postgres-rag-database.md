@@ -1,6 +1,6 @@
 # PostgresRagDatabase
 
-`PostgresRagDatabase` is the PostgreSQL implementation of [`RagDatabase`](/reference/interfaces). It runs the vector, keyword and full-text legs of a hybrid search in parallel, and inserts, replaces and deletes chunks in `rag_documents`. All SQL is parameterized and every statement is scoped by `tenant_id`. This page covers the constructor, its options, the methods, the SQL each leg runs, and the planner settings it applies.
+`PostgresRagDatabase` is the PostgreSQL implementation of [`RagDatabase`](/reference/interfaces). It runs the vector, keyword and full-text legs of a hybrid search in parallel, and inserts, replaces and deletes chunks in `rag_documents`, or in the table named by the `table` option. The SQL below is shown for `rag_documents`. All SQL is parameterized and every statement is scoped by `tenant_id`. This page covers the constructor, its options, the methods, the SQL each leg runs, and the planner settings it applies.
 
 ```ts
 import { Bm25Fts, PostgresRagDatabase } from "pg-hybrid-rag";
@@ -31,6 +31,8 @@ new PostgresRagDatabase(txProvider: TransactionProvider, options?: PostgresRagDa
 |---|---|---|---|
 | `cjk` | `boolean` | `false` | Use pg_bigm for the keyword leg when the query language is `zh`, `zh-CN`, `ja`, `ja-JP`, `ko` or `ko-KR` (exact match). Requires the `cjk: true` migration. |
 | `fts` | `FtsStrategy` | `new TsvectorFts()` | Strategy for the full-text leg. See [FTS strategies](/reference/fts-strategies). |
+| `table` | `string` | `"rag_documents"` | Documents table to read and write. Any other table needs `indexPrefix` and an FTS strategy with `supportsCustomTable: true` (both built-in strategies have it). See [Stores](/reference/stores). |
+| `indexPrefix` | `string` | `"idx_rag_"` | Prefix of the table's index names, used to route BM25 queries. Required with a custom `table`; otherwise leave it unset. |
 | `ivfflatProbes` | `number` | `10` | IVFFlat lists probed per vector search (`ivfflat.probes`). Postgres's own default is 1. Higher values trade latency for recall. Ignored by a VectorChord `vchordrq` index. Must be a positive integer. |
 | `ivfflatIterativeScan` | `"off" \| "relaxed_order"` | `"off"` | pgvector iterative index scan (`ivfflat.iterative_scan`). With `"relaxed_order"`, a filtered vector search keeps probing lists until it has enough rows. Ignored by `vchordrq`. |
 | `ivfflatMaxProbes` | `number` | `4 * ivfflatProbes` | Upper bound on lists probed during an iterative scan (`ivfflat.max_probes`). Only sent when `ivfflatIterativeScan` is not `"off"`. |
@@ -46,6 +48,10 @@ new PostgresRagDatabase(txProvider: TransactionProvider, options?: PostgresRagDa
 | `ivfflatIterativeScan` is not `"off"` or `"relaxed_order"` (for example `"strict_order"`, which pgvector supports only for HNSW) | `Error`: `ivfflatIterativeScan must be "off" or "relaxed_order" (got <value>)` |
 | `ivfflatMaxProbes` is set and is not a positive integer | `Error`: `ivfflatMaxProbes must be a positive integer (got <value>)` |
 | `embeddingDimensions` is set and is not a positive integer | `Error`: `embeddingDimensions must be a positive integer (got <value>)` |
+| `table` or `indexPrefix` does not match `^[a-z_][a-z0-9_]{0,62}$` | `Error`: `Invalid SQL identifier: "<value>"` |
+| A custom `table` without `indexPrefix` | `Error`: `indexPrefix is required with the table "<table>"` |
+| A custom `indexPrefix` with the default table | `Error`: `indexPrefix "<prefix>" needs a custom table (set the table option)` |
+| A custom `table` with an FTS strategy lacking `supportsCustomTable` | `Error`: `The configured FTS strategy does not support the table "<table>" ...` |
 
 `ivfflatMaxProbes` is validated even when the iterative scan is off.
 

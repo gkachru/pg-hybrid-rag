@@ -1,3 +1,4 @@
+import type { StoreTable } from "./adapters/tableName.js";
 import type { ValidatedFilter } from "./metadata/filterSchema.js";
 import type {
   Chunk,
@@ -22,6 +23,14 @@ export interface ChunkingProvider {
   /** Optional async variant using an injected Segmenter for word-aware boundaries on
    *  whitespace-less scripts (Thai/CJK). Emits natural (unsegmented) chunk content. */
   chunkSegmented?(text: string, metadata?: Record<string, string>): Promise<Chunk[]>;
+}
+
+/**
+ * Text chunker for the pipeline-config provider map. Unlike `ChunkingProvider`, `chunk` takes the
+ * metadata as a required argument and may be async.
+ */
+export interface TextChunker {
+  chunk(text: string, metadata: Record<string, string>): Chunk[] | Promise<Chunk[]>;
 }
 
 /** SQL execution — consumer provides their DB connection. */
@@ -181,6 +190,8 @@ export interface FtsContext {
   languages?: string[];
   /** Already-validated attribute filter the strategy must apply in its SQL. */
   attributeFilter?: ValidatedFilter;
+  /** Set only for a non-default table (see `StoreTable`). */
+  store?: StoreTable;
 }
 
 /**
@@ -190,6 +201,8 @@ export interface FtsContext {
 export interface FtsStrategy {
   /** True when `search` honors `FtsContext.attributeFilter`. Absent means unsupported. */
   readonly supportsAttributeFilters?: boolean;
+  /** True when `search` honors `FtsContext.store`. Absent means unsupported. */
+  readonly supportsCustomTable?: boolean;
   /** Run the FTS leg against one connection and return ranked candidates (best first). */
   search(client: SqlClient, ctx: FtsContext): Promise<RankedCandidate[]>;
 }

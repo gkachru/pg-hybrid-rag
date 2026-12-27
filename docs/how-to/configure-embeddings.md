@@ -5,7 +5,7 @@ The vector leg needs an embedding model for both indexing and search. This guide
 ## Before you begin
 
 - An embedding endpoint. `OpenAiCompatibleEmbedder` works with any server that implements the OpenAI embeddings API: a hosted API, or a self-hosted server such as Hugging Face Text Embeddings Inference (TEI) or Infinity.
-- If you haven't run migrations yet, decide on the dimension first (step 1). It is fixed when the tables are created.
+- If you haven't run migrations yet, decide on the dimension first (step 1). The size of `rag_documents.embedding` is fixed when the table is created.
 
 ## Steps
 
@@ -27,7 +27,7 @@ It returns the same model for every language, with the language-specific flags (
 
 Keep these constraints in mind:
 
-- **One dimension per database.** All tenants share the `rag_documents.embedding vector(N)` column. Models with different dimensions need separate databases.
+- **One dimension per table.** All tenants share the `rag_documents.embedding vector(N)` column. A model with a different dimension needs its own table: add a [store](/how-to/multiple-embedding-models), or use a separate database.
 - **pgvector indexes vectors up to 2,000 dimensions.** Migration 003 creates an IVFFlat index on the column, so a larger dimension (for example 3,072) fails there.
 - **Queries and documents must use the same model.** Vectors from different models aren't comparable.
 
@@ -150,6 +150,8 @@ See [Tune relevance](/how-to/tune-relevance) to calibrate it.
 ## Change the embedding dimension
 
 Switching to a model with a different dimension means re-embedding every chunk.
+
+To keep the current table searchable while you do it, create a second store in the same database and switch to it with a saved config. See [Use several embedding models](/how-to/multiple-embedding-models). Without saved configs, you have two options:
 
 1. Create a new database with `ragMigrate(provider, { sqlDir, embeddingDimensions: N })` and re-index into it, then switch traffic. This avoids downtime.
 2. Or change the column in place, as the table owner. This deletes all indexed content:

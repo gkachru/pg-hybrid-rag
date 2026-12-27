@@ -130,6 +130,45 @@ Registered metadata keys per tenant, maintained by `CachingMetadataCatalog.regis
 
 Primary key: `(tenant_id, ns, key)`.
 
+## rag_stores
+
+One row per [store](/reference/stores), shared by all tenants; it has no row-level security. Created by migration 025.
+
+| Column | Type | Null | Default | Description |
+|--------|------|------|---------|-------------|
+| `name` | `TEXT` | No | | Primary key. |
+| `table_name` | `TEXT` | No | | Documents table. Unique. |
+| `dimensions` | `INTEGER` | No | | Vector size. |
+| `config` | `JSONB` | No | | `{ embedder, normalizer?, segmenter? }` provider refs. |
+| `status` | `TEXT` | No | | `loading` or `ready`. |
+| `schema_version` | `INTEGER` | No | | Store table layout version. |
+| `created_at`, `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | |
+
+## rag_pipeline_configs
+
+Versioned [pipeline configs](/reference/pipeline-configs) per tenant. Created by migration 025.
+
+| Column | Type | Null | Default | Description |
+|--------|------|------|---------|-------------|
+| `tenant_id` | `UUID` | No | | |
+| `name` | `TEXT` | No | | Config name. |
+| `version` | `INTEGER` | No | | |
+| `store` | `TEXT` | No | | References `rag_stores(name)`. |
+| `config` | `JSONB` | No | | The config JSON. |
+| `active` | `BOOLEAN` | No | `false` | |
+| `created_at` | `TIMESTAMPTZ` | No | `NOW()` | |
+
+Primary key: `(tenant_id, name, version)`. The partial unique index `idx_rag_pipeline_configs_active (tenant_id, name) WHERE active` allows one active version per config.
+
+## Store tables
+
+`rag_documents_<name>`, created by `StoreManager.create`. Columns and defaults match [`rag_documents`](#rag-documents), with `vector(N)` set to the store's dimensions.
+
+- Indexes use the prefix `rs_<name>_` in place of `idx_rag_`: `tenant`, `content_fts`, `content_normalized_trgm`, `source`, `attributes`, `source_created`, `tenant_created`, plus `content_bigm` and `bm25_*` when the database has those features.
+- The vector index, `rs_<name>_embedding_ivfflat` or `_embedding_vchordrq`, is built by `finalize`.
+- The trigger `trg_rag_documents_<name>_tsvector` runs `rag_documents_tsvector_trigger()`.
+- With RLS, the policy is `rag_documents_<name>_tenant_isolation`, forced when `rag_documents` is.
+
 ## _rag_migrations
 
 Tracking table created by `ragMigrate`.
@@ -173,7 +212,7 @@ The trigger function described under [Trigger](#trigger).
 
 ## Row-level security
 
-Created only with `rls: true` (migrations 007, 019, 021 and 022).
+Created only with `rls: true` (migrations 007, 019, 021, 022 and 026). Store tables are covered under [Store tables](#store-tables).
 
 | Table | Policy |
 |-------|--------|
@@ -181,6 +220,7 @@ Created only with `rls: true` (migrations 007, 019, 021 and 022).
 | `rag_stop_words` | `rag_stop_words_tenant_isolation` |
 | `rag_synonyms` | `rag_synonyms_tenant_isolation` |
 | `rag_metadata_registry` | `rag_metadata_registry_tenant_isolation` |
+| `rag_pipeline_configs` | `rag_pipeline_configs_tenant_isolation` |
 
 Each table has `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY` (migration 021), and one policy for all commands:
 

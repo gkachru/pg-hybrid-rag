@@ -105,6 +105,13 @@ Three-way hybrid search fused via RRF:
 | `src/metadata/compileFilter.ts` | Compiles a validated filter to parameterized SQL (GIN-friendly `@>` containment where possible) |
 | `src/metadata/briefing.ts` | Renders the tenant catalog into a bounded prompt briefing for the filter model |
 | `src/adapters/CachingMetadataCatalog.ts` | Per-tenant catalog (observed + registered keys), TTL cache, `register`/`unregister`/`describe` |
+| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts` | Fetch-based `RerankerProvider`s (shared HTTP in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 32) |
+| `src/adapters/tableName.ts` | `rag_documents` defaults, `StoreTable`, `assertIdentifier` (required before any table/index name is inlined) |
+| `src/config/registry.ts`, `definitions.ts`, `parseOptions.ts` | Provider registry, built-in definitions (reject `apiKey`/`baseUrl` in options), option parsing |
+| `src/config/validateConfig.ts`, `PipelineConfigStore.ts` | Config validation (errors name the JSON path; includes `index.attributeLimits`, `search.filterLimits`), versioned storage and activation |
+| `src/config/PipelineFactory.ts`, `buildProviders.ts` | Builds indexer + pipeline from a stored config, with caching |
+| `src/stores/StoreManager.ts`, `storeDdl.ts`, `storeRows.ts` | Per-embedding-model tables: `create`/`finalize`/`adopt`/`update`; DDL generated in TS |
+| `src/stores/syncStores.ts` | `ragMigrate` step that applies newly enabled features to every store table (best effort after a failed migration too) |
 | `src/adapters/OpenAiCompatibleFilterModel.ts` | Fetch-based `FilterModelProvider` using strict `json_schema` output, with timeout + retry |
 | `sql/017-019_*.sql` | `attributes` JSONB column + GIN index, `rag_metadata_registry`, registry RLS (019, only with `rls`) |
 | `sql/020_stop_words_unique.sql` | Dedupes `rag_stop_words`, unique index on `(tenant_id, language, word)` |
@@ -120,17 +127,19 @@ Three-way hybrid search fused via RRF:
 | `src/adapters/pgContext.ts` | `PgContext`: shared transaction/GUC helpers for the `pg*` modules |
 | `src/adapters/vectorSql.ts`, `vectorOnlySql.ts`, `vectorRefSql.ts` | Pure SQL builders: hybrid vector leg, vector-only search, reference-based search |
 | `src/adapters/pgVectorSearch.ts`, `pgExport.ts`, `pgRetention.ts` | `PostgresRagDatabase` delegations for `vectorSearch`, `exportVectors`, `deleteOlderThan` (SQL in `exportSql.ts`, `retentionSql.ts`) |
-| `sql/001-024_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
+| `sql/025_pipeline_configs.sql` | `rag_stores` (shared, no RLS) and `rag_pipeline_configs` (one active version per tenant + name) |
+| `sql/026_pipeline_configs_rls.sql` | RLS + FORCE on `rag_pipeline_configs` (only with `rls`) |
+| `sql/001-026_*.sql` | Database migrations (extensions, tables, indexes, triggers, RLS, stemming, CJK, normalization) |
 
 ## Design patterns
 
 - **Dependency injection** — all providers passed at construction. Library owns no I/O; consumers provide SqlClient, TransactionProvider, EmbeddingProvider, optional RerankerProvider.
-- **Multi-tenant** — every table has `tenant_id`. Optional RLS via migrations 007 + 019, FORCEd by 021 so the table owner is bound too (superuser/BYPASSRLS exempt); 022 maps an empty `app.current_tenant_id` to NULL (no rows, no cast error).
+- **Multi-tenant** — every table holding tenant data has `tenant_id` (`rag_stores` holds none). Optional RLS via migrations 007 + 019, FORCEd by 021 so the table owner is bound too (superuser/BYPASSRLS exempt); 022 maps an empty `app.current_tenant_id` to NULL (no rows, no cast error).
 - **Interface-first** — core logic depends on interfaces in `interfaces.ts`, not concrete adapters.
 - **No env vars** — all config is explicit constructor params.
 - **No runtime dependencies** — zero npm dependencies. Stemming handled by Postgres via `rag_fts_config()` SQL function.
 - **Postgres-native stemming** — tsvector trigger uses language-specific Postgres FTS configs (english, spanish, french, etc.). Languages without a native config fall back to `'simple'`.
-- **Per-language setup recommender** — `recommendForLanguage(lang)` (`src/recommend.ts`) is a pure, advisory lookup returning calibrated starting points (`bge-m3`/1024-dim/`maxTokens` 8192/`vectorMinScore` 0.4 — measured for ar/th, multilingual default elsewhere; `maxTokens` is a truncation ceiling, NOT a recommended chunk size — chunk well under it) plus structural flags derived from existing sources of truth: `stemming` mirrors `rag_fts_config` (sync-guarded by a test against `sql/014`, and includes Arabic which `BM25_LANGUAGE_GROUPS` omits), `isCjk` from `CJK_LANGUAGES` (the same list `PostgresRagDatabase` routes to pg_bigm), `needsNormalization` from `normalizeForLanguage`. `stemming` and `isCjk` match the exact code like the DB and adapter do (`pt-BR` → `none`, `zh-TW` → not CJK); only `needsNormalization` uses the base code. No segmenter is recommended (Thai A/B was a clean negative). Embedding `dimensions` is a per-database choice (one `vector(N)` column shared by all tenants), so mixed-dimension models need separate databases. Constants stay module-internal (tests import them via relative path), matching the `bm25LanguageGroups` precedent.
+- **Per-language setup recommender** — `recommendForLanguage(lang)` (`src/recommend.ts`) is a pure, advisory lookup returning calibrated starting points (`bge-m3`/1024-dim/`maxTokens` 8192/`vectorMinScore` 0.4 — measured for ar/th, multilingual default elsewhere; `maxTokens` is a truncation ceiling, NOT a recommended chunk size — chunk well under it) plus structural flags derived from existing sources of truth: `stemming` mirrors `rag_fts_config` (sync-guarded by a test against `sql/014`, and includes Arabic which `BM25_LANGUAGE_GROUPS` omits), `isCjk` from `CJK_LANGUAGES` (the same list `PostgresRagDatabase` routes to pg_bigm), `needsNormalization` from `normalizeForLanguage`. `stemming` and `isCjk` match the exact code like the DB and adapter do (`pt-BR` → `none`, `zh-TW` → not CJK); only `needsNormalization` uses the base code. No segmenter is recommended (Thai A/B was a clean negative). Embedding `dimensions` is a per-table choice (one `vector(N)` column shared by all tenants), so mixed-dimension models need separate stores (`StoreManager`) or databases. Constants stay module-internal (tests import them via relative path), matching the `bm25LanguageGroups` precedent.
 - **Optional CJK support** — pg_bigm for keyword search on Chinese/Japanese/Korean. Enabled via `{ cjk: true }` in migration and adapter constructor.
 - **Optional language scoping** — `languages` filter restricts all 3 search legs to specific document languages via `WHERE language = ANY(...)`. Omit for cross-language search (default). Uses `string_to_array($N::text, ',')` for driver-agnostic array parameter binding; because values are joined on `,` and re-split in SQL, `buildFilters` rejects any filter value containing a comma with a clear error rather than silently corrupting the filter.
 - **Ordered language fallback** — `fallbackLanguages` + `minMatch` run one full `hybridSearch` per language (query language, then each fallback), each with its own stemming/normalization/`languages` filter, and return only the first language's results that reach the threshold (no top-up). The reranker score decides when its threshold is set and the rerank succeeded; otherwise raw `legScores.vector` OR `legScores.keyword`, checked before the `topK` cut. `fallbackMinMatch` overrides per field for cross-language steps, because correct cross-language matches score far lower (bge-reranker-v2-m3 median .48 vs .98). A translated query replaces the original for the whole step (embedding, lexical, reranker). Detector/translator failures log and degrade, never throw; contradictory options throw before any I/O (including `vectorMinScore` above `minMatch.vector`).
@@ -156,6 +165,9 @@ Three-way hybrid search fused via RRF:
 - `rag_metadata_registry` — per-tenant registered metadata keys (migration 018; RLS in 019)
 - `rag_stop_words` — per-tenant, per-language stop words
 - `rag_synonyms` — per-tenant synonyms with `direction` (two_way/one_way)
+- `rag_documents_<name>` — store tables, one per embedding model: `rag_documents` layout, index prefix `rs_<name>_`; vector index built by `finalize()`
+- `rag_stores` — store registry (dimensions, data providers, `loading`/`ready`), shared by all tenants (migration 025)
+- `rag_pipeline_configs` — per-tenant versioned pipeline configs (migration 025; RLS in 026)
 - `_rag_migrations` — migration tracking
 - `rag_fts_config()` — SQL function mapping language codes to Postgres regconfig
 

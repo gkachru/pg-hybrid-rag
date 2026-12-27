@@ -7,6 +7,8 @@ import {
   AttributeFiltersUnsupportedError,
   AttributeValidationError,
   CapabilityUnsupportedError,
+  ConfigNotFoundError,
+  ConfigValidationError,
   EmbeddingApiError,
   EmbeddingResponseError,
   FilterModelApiError,
@@ -14,7 +16,11 @@ import {
   FilterValidationError,
   InvalidCursorError,
   ReferenceNotFoundError,
+  RerankerApiError,
+  RerankerResponseError,
   RetentionIncompleteError,
+  StoreError,
+  UnknownProviderError,
 } from "pg-hybrid-rag";
 ```
 
@@ -35,6 +41,12 @@ All classes extend `Error` and set `name` to the class name, so `instanceof` and
 | [`FilterModelResponseError`](#filtermodelresponseerror) | `OpenAiCompatibleFilterModel` | none | No |
 | [`TranslatorApiError`](#translatorapierror) | `OpenAiCompatibleTranslator` | `status: number` | For 429 and 5xx |
 | [`TranslatorResponseError`](#translatorresponseerror) | `OpenAiCompatibleTranslator` | none | No |
+| [`ConfigValidationError`](#configvalidationerror) | `PipelineConfigStore.save`, `PipelineFactory.load` | `issues` | No |
+| [`ConfigNotFoundError`](#confignotfounderror) | `PipelineConfigStore.activate`, `PipelineFactory.load` | none | No |
+| [`UnknownProviderError`](#unknownprovidererror) | `ProviderRegistry.get`, `StoreManager`, `PipelineFactory.load` | none | No |
+| [`StoreError`](#storeerror) | `StoreManager`, `PipelineConfigStore`, `PipelineFactory` | `store: string` | When a `loading` store becomes `ready` |
+| [`RerankerApiError`](#rerankerapierror) | `CohereCompatibleReranker`, `TeiReranker` | `status: number` | For 429 and 5xx |
+| [`RerankerResponseError`](#rerankerresponseerror) | `CohereCompatibleReranker`, `TeiReranker` | none | No |
 
 ## AttributeFiltersUnsupportedError
 
@@ -188,6 +200,30 @@ Module: `src/errors.ts`.
 
 Thrown by `PostgresRagDatabase.deleteOlderThan` when a batch fails after earlier batches already committed. `deleted` is the number of rows those batches removed and `cause` is the original error. When the first batch fails, nothing was deleted and the original error is thrown as-is. Retry: yes, once the cause is fixed; the delete is idempotent and continues with the rows that remain.
 
+## ConfigValidationError
+
+Module: `src/errors.ts`. A [pipeline config](/reference/pipeline-configs) is invalid. `issues` is `Array<{ path: string; message: string }>`, listing every problem; `message` is `Invalid pipeline config: <path>: <message>; ...`. `PipelineFactory.load` also throws it for an unknown or unresolvable connection.
+
+## ConfigNotFoundError
+
+Module: `src/errors.ts`. Message: `No active config "<name>" for tenant <tenantId>`, or `No version <n> of config "<name>" for tenant <tenantId>`.
+
+## UnknownProviderError
+
+Module: `src/errors.ts`. No provider of that kind and type is registered. The message lists the registered types: `No <kind> named "<type>" is registered. Registered: a, b` (`none` when empty). `PipelineConfigStore.save` reports it as a `ConfigValidationError` issue instead.
+
+## StoreError
+
+Module: `src/errors.ts`. A [store](/reference/stores) is missing, still loading, mismatched or invalid. The store name is in `store`; the message is `Store "<store>": <reason>`.
+
+## RerankerApiError
+
+Module: `src/adapters/rerankHttp.ts`. A [reranker](/reference/rerankers) got a non-OK HTTP status, held in `status`. Statuses 429 and 5xx are retried up to `maxRetries` times first. Message: `Reranker API error <status>: <response body>`.
+
+## RerankerResponseError
+
+Module: `src/adapters/rerankHttp.ts`. A successful response does not have the expected shape. Not retried. Message: `Reranker API response error: <reason>`.
+
 ## Other errors
 
 These are thrown as plain `Error` (or `AggregateError`), so match them by message or by where they occur.
@@ -202,6 +238,12 @@ These are thrown as plain `Error` (or `AggregateError`), so match them by messag
 | `new OpenAiCompatibleTranslator` | `maxTokens` is set and not a positive integer. | `OpenAiCompatibleTranslator: maxTokens must be` |
 | `new RagPipeline` | A `filterLimits` value is not a positive integer. | `filterLimits.<name> must be a positive integer` |
 | `RagIndexer.index` | The embedder returned a different number of vectors than chunks. | `Embedder returned` |
+| `CohereCompatibleReranker.rerank`, `TeiReranker.rerank` | `apiKey` is not a valid HTTP header value. The message does not include it. | `Reranker apiKey contains characters` |
+| `new TeiReranker` | `batchSize` is not a positive integer. | `TeiReranker batchSize must be` |
+| `RagIndexer.indexText` | No `chunker` on the config, or a blank `language`. | `RagIndexer.indexText requires` |
+| `new PostgresRagDatabase` | A custom `table` without `indexPrefix`, or with an FTS strategy lacking `supportsCustomTable`; a custom `indexPrefix` without a custom `table`. | `indexPrefix is required` / `The configured FTS strategy does not support` / `indexPrefix "<prefix>" needs` |
+| `new PostgresRagDatabase`, `new CachingMetadataCatalog`, `new StoreManager` | A table, index prefix or `grantTo` role is not a valid identifier. | `Invalid SQL identifier` |
+| `ProviderRegistry.register` | The kind already has that type. | `A <kind> named "<type>" is already registered` |
 | `PostgresRagDatabase.hybridSearch` | One or more search legs failed. Thrown as `AggregateError` after all three legs settle; `errors` holds each leg's original error. | `hybridSearch: <n> of 3 search legs failed` |
 | `new PostgresRagDatabase` | `ivfflatProbes` is not a positive integer (`0`, negative, a fraction or `NaN`), `ivfflatIterativeScan` is not `"off"` or `"relaxed_order"`, or `ivfflatMaxProbes` is not a positive integer. | `ivfflatProbes must be a positive integer` / `ivfflatIterativeScan must be` / `ivfflatMaxProbes must be` |
 | `buildFilters` | A `sourceTypes`, `sourceIds` or `languages` value contains a comma. Each search leg calls `buildFilters` inside its own connection callback, so through `RagPipeline.search` or `PostgresRagDatabase.hybridSearch` this error arrives wrapped in the `AggregateError` above (one entry per failing leg). | `sourceTypes filter values must not contain a comma` (or `sourceIds`, `languages`) |

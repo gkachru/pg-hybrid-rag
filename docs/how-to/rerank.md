@@ -8,9 +8,33 @@ For why reranking a bounded union of candidates helps, and how the cutoffs behav
 
 You need a reranking service reachable over HTTP, such as a self-hosted cross-encoder behind a Cohere-style `/rerank` endpoint or Hugging Face Text Embeddings Inference (TEI). The reranker reads text only, so it is independent of your embedding model.
 
-## Implement a RerankerProvider
+## Use a shipped reranker
 
-The pipeline calls `rerank(query, results, topN)`:
+Two HTTP rerankers ship with the library. Both send `POST ${baseUrl}/rerank`.
+
+| Class | For | Request and response |
+| --- | --- | --- |
+| `CohereCompatibleReranker` | Infinity and several hosted APIs | `{ model, query, documents }` to `{ results: [{ index, relevance_score }] }` |
+| `TeiReranker` | Hugging Face Text Embeddings Inference | `{ query, texts, truncate: true }` to `[{ index, score }]` |
+
+```ts
+import { CohereCompatibleReranker, TeiReranker } from "pg-hybrid-rag";
+
+const cohereStyle = new CohereCompatibleReranker({
+  baseUrl: "http://localhost:7997",
+  model: "BAAI/bge-reranker-v2-m3",
+});
+
+const tei = new TeiReranker({ baseUrl: "http://localhost:8080" });
+```
+
+The TEI format is TEI's API, not this library's; check it against the TEI version you run.
+
+Both accept `apiKey`, `timeoutMs` (default 5000, `0` disables), `maxRetries` (default 1) and `retryBaseDelayMs` (default 250). They send all candidates in one request, so if your service caps documents per request below your candidate count, raise the cap or write your own provider with batching. See the [reranker reference](/reference/rerankers). In a [saved config](/how-to/saved-pipelines), the type names are `cohere-compatible` and `tei`.
+
+## Write your own RerankerProvider
+
+Implement the interface for any other API shape. The pipeline calls `rerank(query, results, topN)`:
 
 | Argument | What the pipeline passes |
 | --- | --- |
@@ -20,7 +44,7 @@ The pipeline calls `rerank(query, results, topN)`:
 
 Return the results with `score` set to the reranker's score. Keep the other fields (`content`, `sourceId`, `metadata`, `attributes`) by spreading the input result. The pipeline sorts what you return by `score`, applies the cutoffs below and keeps the first `topK`, so a provider that ignores `topN` or returns results out of order still yields at most `topK` results.
 
-This provider calls a Cohere-style endpoint that takes `{ model, query, documents }` and returns `{ results: [{ index, relevance_score }] }`. Infinity and several hosted APIs use this shape; check your service's documentation for its exact path and fields.
+This provider calls a Cohere-style endpoint, the shape `CohereCompatibleReranker` handles; copy it and change the path and fields to match your service.
 
 ```ts
 import type { RagResult, RerankerProvider } from "pg-hybrid-rag";
@@ -53,7 +77,7 @@ export function createReranker(baseUrl: string, model: string, apiKey?: string):
 }
 ```
 
-For TEI, the request body is `{ query, texts }` and the response is an array of `{ index, score }`. This shape comes from TEI's API, not from this library; confirm it against the TEI version you run:
+A service with another shape differs only in the request body and the response parsing. For TEI's `{ query, texts }` shape:
 
 ```ts
 import type { RagResult, RerankerProvider } from "pg-hybrid-rag";
@@ -143,7 +167,7 @@ await pipeline.search("how do I change my billing address", {
 
 If `rerank()` throws, the pipeline logs a `warn` ("Reranker failed, falling back to RRF results"), sets `error: true` on the `rag.rerank` span, and returns the fused candidates instead, capped at `topK`.
 
-The pipeline sets no timeout on the reranker. Set one in your provider, as the samples above do with `AbortSignal.timeout`, so a slow service falls back instead of holding the search open.
+The pipeline sets no timeout on the reranker. The shipped rerankers have their own; set one in your provider, as the samples above do with `AbortSignal.timeout`, so a slow service falls back instead of holding the search open.
 
 After reranking, `RagResult.score` holds the reranker's score; without reranking, or after a fallback, it holds the fused score. Do not compare scores across the two.
 

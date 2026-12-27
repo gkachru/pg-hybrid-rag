@@ -13,6 +13,8 @@ have the basics working. If you're new to the library, start with the
 | [Connect your database driver](/how-to/connect-database-driver) | Wire postgres.js, node-postgres or Prisma into the library. |
 | [Configure embeddings](/how-to/configure-embeddings) | Choose an embedding model and connect to its API. |
 | [Isolate tenants with RLS](/how-to/multi-tenancy-rls) | Enforce tenant isolation with row-level security. |
+| [Save pipeline configs in Postgres](/how-to/saved-pipelines) | Build indexers and pipelines from versioned configs. |
+| [Use several embedding models](/how-to/multiple-embedding-models) | Add a store per model, and switch between them. |
 
 ## Index content
 

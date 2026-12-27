@@ -2,6 +2,7 @@ import type { FtsContext, FtsStrategy, SqlClient } from "../../interfaces.js";
 import { buildFtsQuery } from "../../synonymExpander.js";
 import type { RankedCandidate } from "../../types.js";
 import { buildFilters, SCORE_TIE_BREAK, toRankedCandidate } from "../sqlHelpers.js";
+import { assertIdentifier, DEFAULT_TABLE } from "../tableName.js";
 
 /**
  * Default FTS strategy: Postgres tsvector/tsquery with language-aware stemming
@@ -9,6 +10,7 @@ import { buildFilters, SCORE_TIE_BREAK, toRankedCandidate } from "../sqlHelpers.
  */
 export class TsvectorFts implements FtsStrategy {
   readonly supportsAttributeFilters = true;
+  readonly supportsCustomTable = true;
 
   async search(client: SqlClient, ctx: FtsContext): Promise<RankedCandidate[]> {
     const ftsQueryStr = buildFtsQuery(ctx.query, ctx.synonyms);
@@ -32,13 +34,15 @@ export class TsvectorFts implements FtsStrategy {
       ? "to_tsquery(rag_fts_config($4), $2)"
       : "plainto_tsquery(rag_fts_config($4), $2)";
 
+    const table = assertIdentifier(ctx.store?.table ?? DEFAULT_TABLE);
+
     // attributes is cast to text above the LIMIT so the cast runs on <= candidateLimit rows.
     const sql = `
           SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score
           FROM (
             SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,
                    ts_rank_cd(content_tsvector, ${tsExpr}) as score
-            FROM rag_documents
+            FROM ${table}
             WHERE tenant_id = $1
               AND content_tsvector @@ ${tsExpr}
               ${f.clause}

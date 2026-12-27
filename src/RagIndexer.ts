@@ -5,6 +5,7 @@ import type {
   RagDatabase,
   RagLogger,
   Segmenter,
+  TextChunker,
 } from "./interfaces.js";
 import { normalizeAttributes, serializeAttributes } from "./metadata/attributes.js";
 import type { AttributeInput, AttributeLimits, Chunk } from "./types.js";
@@ -28,6 +29,16 @@ export interface RagIndexerConfig {
   logger?: RagLogger;
   /** Overrides for the per-article attribute limits (defaults: DEFAULT_ATTRIBUTE_LIMITS). */
   attributeLimits?: Partial<AttributeLimits>;
+  /** Splits raw text for `indexText`. */
+  chunker?: TextChunker;
+}
+
+export interface IndexTextOptions {
+  /** Language of the text; wins over `metadata.language`. */
+  language: string;
+  /** Stamped on every chunk. */
+  metadata?: Record<string, string>;
+  attributes?: AttributeInput[];
 }
 
 /** Precomputed embeddings: one per chunk, each a non-empty vector of finite numbers, same length. */
@@ -59,9 +70,11 @@ export class RagIndexer {
   private segmenter?: Segmenter;
   private logger: RagLogger;
   private attributeLimits?: Partial<AttributeLimits>;
+  private chunker?: TextChunker;
 
   constructor(config: RagIndexerConfig) {
     this.attributeLimits = config.attributeLimits;
+    this.chunker = config.chunker;
     this.tenantId = config.tenantId;
     this.db = config.db;
     this.embedder = config.embedder;
@@ -154,6 +167,28 @@ export class RagIndexer {
     );
 
     return chunks.length;
+  }
+
+  /**
+   * Chunk `text` with the configured chunker and index it, replacing the source's chunks.
+   * Returns the number of chunks; text that yields none deletes the source.
+   */
+  async indexText(
+    sourceType: string,
+    sourceId: string,
+    text: string,
+    options: IndexTextOptions,
+  ): Promise<number> {
+    const { language, metadata, attributes } = options;
+    if (!this.chunker) {
+      throw new Error("RagIndexer.indexText requires `chunker` on the RagIndexer config");
+    }
+    if (!language?.trim()) {
+      throw new Error("RagIndexer.indexText requires a non-blank `language`");
+    }
+    // The language goes into the metadata so the chunker sizes, and the trigger stems, by it.
+    const chunks = await this.chunker.chunk(text, { ...metadata, language });
+    return this.index(sourceType, sourceId, chunks, language, { attributes });
   }
 
   /**

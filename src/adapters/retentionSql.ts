@@ -1,4 +1,5 @@
 import type { DeleteOlderThanParams } from "../types.js";
+import { assertIdentifier, DEFAULT_TABLE } from "./tableName.js";
 
 /**
  * One retention batch: delete up to `batchSize` rows older than `olderThan` for the given source
@@ -10,7 +11,11 @@ import type { DeleteOlderThanParams } from "../types.js";
  * stops the index scan after `batchSize` rows.
  * $1 tenant, $2 comma-joined source types, $3 cutoff (ISO), $4 batch size.
  */
-export function buildDeleteBatchSql(p: DeleteOlderThanParams): { sql: string; params: unknown[] } {
+export function buildDeleteBatchSql(
+  p: DeleteOlderThanParams,
+  table = DEFAULT_TABLE,
+): { sql: string; params: unknown[] } {
+  const source = assertIdentifier(table);
   for (const t of p.sourceTypes) {
     if (t.includes(",")) {
       throw new Error(
@@ -20,9 +25,9 @@ export function buildDeleteBatchSql(p: DeleteOlderThanParams): { sql: string; pa
     }
   }
   const sql = `
-    DELETE FROM rag_documents
+    DELETE FROM ${source}
     WHERE id IN (
-      SELECT id FROM rag_documents
+      SELECT id FROM ${source}
       WHERE tenant_id = $1
         AND source_type = ANY(string_to_array($2::text, ','))
         AND created_at < $3::timestamptz

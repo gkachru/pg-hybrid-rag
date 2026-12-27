@@ -1,0 +1,2345 @@
+{
+  "hybrid tsvector manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            \n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              \n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ to_tsquery(rag_fts_config($4), $2)\n              \n            ORDER BY ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone & price",
+          20,
+          "en"
+        ]
+      }
+    ]
+  ],
+  "hybrid tsvector filters synonyms manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ to_tsquery(rag_fts_config($4), $2)\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "(phone | mobile) & price",
+          20,
+          "en",
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "hybrid iterative filters manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\n          WITH candidates AS MATERIALIZED (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                   embedding <=> $2::vector AS distance\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY embedding <=> $2::vector\n            LIMIT $4\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score\n          FROM candidates\n          WHERE 1 - distance >= $3\n          ORDER BY distance + 0\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ to_tsquery(rag_fts_config($4), $2)\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone & price",
+          20,
+          "en",
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "hybrid cjk bigm manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            \n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_bigm.similarity_limit', $1, true)",
+        "params": [
+          "0.0001"
+        ]
+      },
+      {
+        "sql": "\n          WITH q AS (\n            SELECT ARRAY(SELECT b FROM unnest(show_bigm($2)) AS b WHERE b NOT LIKE '% %') AS qb\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, score FROM (\n              SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                     cardinality(ARRAY(SELECT unnest(q.qb)\n                                       INTERSECT\n                                       SELECT unnest(show_bigm(content))))::float\n                       / NULLIF(cardinality(q.qb), 0) AS score\n              FROM rag_documents, q\n              WHERE tenant_id = $1\n                AND content =% $2\n                \n            ) c\n            WHERE score >= $4\n            ORDER BY score DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "手机价格",
+          20,
+          0.3
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ plainto_tsquery(rag_fts_config($4), $2)\n              \n            ORDER BY ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "手机价格",
+          20,
+          "zh"
+        ]
+      }
+    ]
+  ],
+  "hybrid cjk bigm filters iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\n          WITH candidates AS MATERIALIZED (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                   embedding <=> $2::vector AS distance\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY embedding <=> $2::vector\n            LIMIT $4\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score\n          FROM candidates\n          WHERE 1 - distance >= $3\n          ORDER BY distance + 0\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_bigm.similarity_limit', $1, true)",
+        "params": [
+          "0.0001"
+        ]
+      },
+      {
+        "sql": "\n          WITH q AS (\n            SELECT ARRAY(SELECT b FROM unnest(show_bigm($2)) AS b WHERE b NOT LIKE '% %') AS qb\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, score FROM (\n              SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                     cardinality(ARRAY(SELECT unnest(q.qb)\n                                       INTERSECT\n                                       SELECT unnest(show_bigm(content))))::float\n                       / NULLIF(cardinality(q.qb), 0) AS score\n              FROM rag_documents, q\n              WHERE tenant_id = $1\n                AND content =% $2\n                AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ) c\n            WHERE score >= $4\n            ORDER BY score DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "携帯電話",
+          20,
+          0.3,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ plainto_tsquery(rag_fts_config($4), $2)\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "携帯電話",
+          20,
+          "ja",
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "hybrid bm25 own index manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            \n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              \n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 -(content_normalized <@> to_bm25query($2, 'idx_rag_bm25_fr')) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND language IN ('fr', 'fr-FR')\n            \n          ORDER BY content_normalized <@> to_bm25query($2, 'idx_rag_bm25_fr')\n          LIMIT $3\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20
+        ]
+      }
+    ]
+  ],
+  "hybrid bm25 simple index filters synonyms manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 -(content_normalized <@> to_bm25query($2, 'idx_rag_bm25_simple')) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND language NOT IN ('en', 'en-US', 'en-IN', 'es', 'es-ES', 'es-MX', 'fr', 'fr-FR', 'de', 'de-DE', 'it', 'it-IT', 'pt', 'pt-PT', 'ro', 'ro-RO')\n            AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n          ORDER BY content_normalized <@> to_bm25query($2, 'idx_rag_bm25_simple')\n          LIMIT $3\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone mobile price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector embedding manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n       1 - (embedding <=> $2::vector) AS score\nFROM rag_documents\nWHERE tenant_id = $1\n  AND 1 - (embedding <=> $2::vector) >= $3\n  \nORDER BY embedding <=> $2::vector\nLIMIT $4\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector embedding filters manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n       1 - (embedding <=> $2::vector) AS score\nFROM rag_documents\nWHERE tenant_id = $1\n  AND 1 - (embedding <=> $2::vector) >= $3\n  AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\nORDER BY embedding <=> $2::vector\nLIMIT $4\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference all manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> scan_ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> scan_ref.ref_emb) >= $4\n            \n            \n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference all filters excludeSource manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> scan_ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> scan_ref.ref_emb) >= $4\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference mean manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> qv.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> qv.ref_emb) >= $4\n            \n            \n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference mean filters excludeSource manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> qv.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> qv.ref_emb) >= $4\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference first manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> ref.ref_emb) >= $5\n            \n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference first filters excludeSource manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> ref.ref_emb) >= $5\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($7::text, ','))\n            AND source_id::text = ANY(string_to_array($8::text, ','))\n            AND language = ANY(string_to_array($9::text, ','))\n            AND ((attributes @> $10::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $11 AND e->>'t' = $12 AND e->>'ns' IN (SELECT jsonb_array_elements_text($13::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $14::numeric))))\n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference chunk excludeChunk manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> ref.ref_emb) >= $5\n            AND id NOT IN (SELECT ref_id FROM ref)\n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "3",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector embedding iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    \n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector embedding filters iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference all iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> scan_ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            \n            \n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference all filters excludeSource iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> scan_ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference mean iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> qv.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            \n            \n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference mean filters excludeSource iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> qv.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference first iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            \n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  WHERE 1 - n.distance >= $5\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference first filters excludeSource iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($7::text, ','))\n            AND source_id::text = ANY(string_to_array($8::text, ','))\n            AND language = ANY(string_to_array($9::text, ','))\n            AND ((attributes @> $10::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $11 AND e->>'t' = $12 AND e->>'ns' IN (SELECT jsonb_array_elements_text($13::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $14::numeric))))\n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  WHERE 1 - n.distance >= $5\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "vector reference chunk excludeChunk iterative manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND id NOT IN (SELECT ref_id FROM ref)\n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  WHERE 1 - n.distance >= $5\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "3",
+          0.5,
+          5
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "insert manageTransaction=true": [
+    [
+      {
+        "sql": "INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes)\n         VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10::text::jsonb), ($11, $12, $13, $14, $15, $16, $17::vector, $18, $19, $20::text::jsonb)",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          "content 0",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 0",
+          "[{\"ns\":\"global\",\"k\":\"brand\"}]",
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "1",
+          "content 1",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 1",
+          "[]"
+        ]
+      }
+    ]
+  ],
+  "replace manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      {
+        "sql": "INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes)\n         VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10::text::jsonb), ($11, $12, $13, $14, $15, $16, $17::vector, $18, $19, $20::text::jsonb)",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          "content 0",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 0",
+          "[{\"ns\":\"global\",\"k\":\"brand\"}]",
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "1",
+          "content 1",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 1",
+          "[]"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "replace empty manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "delete manageTransaction=true": [
+    [
+      {
+        "sql": "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      }
+    ]
+  ],
+  "retention manageTransaction=true": [
+    [
+      {
+        "sql": "BEGIN",
+        "params": []
+      },
+      {
+        "sql": "\n    DELETE FROM rag_documents\n    WHERE id IN (\n      SELECT id FROM rag_documents\n      WHERE tenant_id = $1\n        AND source_type = ANY(string_to_array($2::text, ','))\n        AND created_at < $3::timestamptz\n      LIMIT $4\n    )\n    AND tenant_id = $1\n    RETURNING id\n  ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq,article",
+          "2026-01-01T00:00:00.000Z",
+          100
+        ]
+      },
+      {
+        "sql": "COMMIT",
+        "params": []
+      }
+    ]
+  ],
+  "export no types manageTransaction=true": [
+    [
+      {
+        "sql": "SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_text\nFROM (\n  SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n    ORDER BY created_at, id\n    LIMIT $3\n) p\nJOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1\nORDER BY p.created_at, p.id\nLIMIT $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "2026-02-01T00:00:00.000Z",
+          50
+        ]
+      }
+    ]
+  ],
+  "export one type manageTransaction=true": [
+    [
+      {
+        "sql": "SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_text\nFROM (\n  SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n      AND source_type = $3\n    ORDER BY created_at, id\n    LIMIT $4\n) p\nJOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1\nORDER BY p.created_at, p.id\nLIMIT $4",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "2026-02-01T00:00:00.000Z",
+          "faq",
+          50
+        ]
+      }
+    ]
+  ],
+  "export two types after cursor manageTransaction=true": [
+    [
+      {
+        "sql": "SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_text\nFROM (\n  SELECT id, created_at FROM (\n    (SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n      AND created_at >= $3::timestamptz\n      AND (created_at, id) > ($4::text::timestamptz, $5::uuid)\n      AND source_type = $6\n    ORDER BY created_at, id\n    LIMIT $8)\n    UNION ALL\n    (SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n      AND created_at >= $3::timestamptz\n      AND (created_at, id) > ($4::text::timestamptz, $5::uuid)\n      AND source_type = $7\n    ORDER BY created_at, id\n    LIMIT $8)\n  ) u\n  ORDER BY created_at, id\n  LIMIT $8\n) p\nJOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1\nORDER BY p.created_at, p.id\nLIMIT $8",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "2026-02-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-15T00:00:00.123456Z",
+          "22222222-2222-4222-8222-222222222222",
+          "faq",
+          "article",
+          50
+        ]
+      }
+    ]
+  ],
+  "hybrid tsvector manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            \n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              \n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ to_tsquery(rag_fts_config($4), $2)\n              \n            ORDER BY ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone & price",
+          20,
+          "en"
+        ]
+      }
+    ]
+  ],
+  "hybrid tsvector filters synonyms manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ to_tsquery(rag_fts_config($4), $2)\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "(phone | mobile) & price",
+          20,
+          "en",
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "hybrid iterative filters manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\n          WITH candidates AS MATERIALIZED (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                   embedding <=> $2::vector AS distance\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY embedding <=> $2::vector\n            LIMIT $4\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score\n          FROM candidates\n          WHERE 1 - distance >= $3\n          ORDER BY distance + 0\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ to_tsquery(rag_fts_config($4), $2)\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY ts_rank_cd(content_tsvector, to_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone & price",
+          20,
+          "en",
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "hybrid cjk bigm manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            \n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_bigm.similarity_limit', $1, true)",
+        "params": [
+          "0.0001"
+        ]
+      },
+      {
+        "sql": "\n          WITH q AS (\n            SELECT ARRAY(SELECT b FROM unnest(show_bigm($2)) AS b WHERE b NOT LIKE '% %') AS qb\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, score FROM (\n              SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                     cardinality(ARRAY(SELECT unnest(q.qb)\n                                       INTERSECT\n                                       SELECT unnest(show_bigm(content))))::float\n                       / NULLIF(cardinality(q.qb), 0) AS score\n              FROM rag_documents, q\n              WHERE tenant_id = $1\n                AND content =% $2\n                \n            ) c\n            WHERE score >= $4\n            ORDER BY score DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "手机价格",
+          20,
+          0.3
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ plainto_tsquery(rag_fts_config($4), $2)\n              \n            ORDER BY ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "手机价格",
+          20,
+          "zh"
+        ]
+      }
+    ]
+  ],
+  "hybrid cjk bigm filters iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\n          WITH candidates AS MATERIALIZED (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                   embedding <=> $2::vector AS distance\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY embedding <=> $2::vector\n            LIMIT $4\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, 1 - distance AS score\n          FROM candidates\n          WHERE 1 - distance >= $3\n          ORDER BY distance + 0\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_bigm.similarity_limit', $1, true)",
+        "params": [
+          "0.0001"
+        ]
+      },
+      {
+        "sql": "\n          WITH q AS (\n            SELECT ARRAY(SELECT b FROM unnest(show_bigm($2)) AS b WHERE b NOT LIKE '% %') AS qb\n          )\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes, score FROM (\n              SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                     cardinality(ARRAY(SELECT unnest(q.qb)\n                                       INTERSECT\n                                       SELECT unnest(show_bigm(content))))::float\n                       / NULLIF(cardinality(q.qb), 0) AS score\n              FROM rag_documents, q\n              WHERE tenant_id = $1\n                AND content =% $2\n                AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ) c\n            WHERE score >= $4\n            ORDER BY score DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "携帯電話",
+          20,
+          0.3,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND content_tsvector @@ plainto_tsquery(rag_fts_config($4), $2)\n              AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n            ORDER BY ts_rank_cd(content_tsvector, plainto_tsquery(rag_fts_config($4), $2)) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "携帯電話",
+          20,
+          "ja",
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "hybrid bm25 own index manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            \n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              \n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 -(content_normalized <@> to_bm25query($2, 'idx_rag_bm25_fr')) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND language IN ('fr', 'fr-FR')\n            \n          ORDER BY content_normalized <@> to_bm25query($2, 'idx_rag_bm25_fr')\n          LIMIT $3\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20
+        ]
+      }
+    ]
+  ],
+  "hybrid bm25 simple index filters synonyms manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 1 - (embedding <=> $2::vector) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> $2::vector) >= $3\n            AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n          ORDER BY embedding <=> $2::vector\n          LIMIT $4\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.8,
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)",
+        "params": [
+          "0.3"
+        ]
+      },
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes, score\n          FROM (\n            SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n                   word_similarity($2, content_normalized) as score\n            FROM rag_documents\n            WHERE tenant_id = $1\n              AND $2 <% content_normalized\n              AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n            ORDER BY word_similarity($2, content_normalized) DESC, source_type, source_id, chunk_index, id\n            LIMIT $3\n          ) top\n          ORDER BY score DESC, source_type, source_id, chunk_index, id\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "\n          SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n                 -(content_normalized <@> to_bm25query($2, 'idx_rag_bm25_simple')) as score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND language NOT IN ('en', 'en-US', 'en-IN', 'es', 'es-ES', 'es-MX', 'fr', 'fr-FR', 'de', 'de-DE', 'it', 'it-IT', 'pt', 'pt-PT', 'ro', 'ro-RO')\n            AND source_type = ANY(string_to_array($4::text, ','))\n            AND source_id::text = ANY(string_to_array($5::text, ','))\n            AND language = ANY(string_to_array($6::text, ','))\n            AND ((attributes @> $7::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $8 AND e->>'t' = $9 AND e->>'ns' IN (SELECT jsonb_array_elements_text($10::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $11::numeric))))\n          ORDER BY content_normalized <@> to_bm25query($2, 'idx_rag_bm25_simple')\n          LIMIT $3\n        ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "phone mobile price",
+          20,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector embedding manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n       1 - (embedding <=> $2::vector) AS score\nFROM rag_documents\nWHERE tenant_id = $1\n  AND 1 - (embedding <=> $2::vector) >= $3\n  \nORDER BY embedding <=> $2::vector\nLIMIT $4\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector embedding filters manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n       1 - (embedding <=> $2::vector) AS score\nFROM rag_documents\nWHERE tenant_id = $1\n  AND 1 - (embedding <=> $2::vector) >= $3\n  AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\nORDER BY embedding <=> $2::vector\nLIMIT $4\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference all manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> scan_ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> scan_ref.ref_emb) >= $4\n            \n            \n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector reference all filters excludeSource manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> scan_ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> scan_ref.ref_emb) >= $4\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference mean manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> qv.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> qv.ref_emb) >= $4\n            \n            \n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector reference mean filters excludeSource manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> qv.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> qv.ref_emb) >= $4\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference first manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> ref.ref_emb) >= $5\n            \n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector reference first filters excludeSource manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> ref.ref_emb) >= $5\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($7::text, ','))\n            AND source_id::text = ANY(string_to_array($8::text, ','))\n            AND language = ANY(string_to_array($9::text, ','))\n            AND ((attributes @> $10::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $11 AND e->>'t' = $12 AND e->>'ns' IN (SELECT jsonb_array_elements_text($13::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $14::numeric))))\n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference chunk excludeChunk manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true)",
+        "params": [
+          "10"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(n.score) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, 1 - (embedding <=> ref.ref_emb) AS score\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND 1 - (embedding <=> ref.ref_emb) >= $5\n            AND id NOT IN (SELECT ref_id FROM ref)\n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  \n  GROUP BY n.id\n  ORDER BY max(n.score) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "3",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector embedding iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    \n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector embedding filters iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[0.1,0.2,0.3]",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference all iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> scan_ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            \n            \n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector reference all filters excludeSource iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  scan_ref AS (SELECT ref_emb FROM ref ORDER BY length(chunk_index), chunk_index, ref_id LIMIT 20)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM scan_ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> scan_ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> scan_ref.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference mean iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> qv.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            \n            \n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector reference mean filters excludeSource iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    \n),\n  qv AS (SELECT avg(ref_emb) AS ref_emb FROM ref)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM qv\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> qv.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($6::text, ','))\n            AND source_id::text = ANY(string_to_array($7::text, ','))\n            AND language = ANY(string_to_array($8::text, ','))\n            AND ((attributes @> $9::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $10 AND e->>'t' = $11 AND e->>'ns' IN (SELECT jsonb_array_elements_text($12::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $13::numeric))))\n          ORDER BY embedding <=> qv.ref_emb\n          LIMIT $5\n  ) n\n  WHERE 1 - n.distance >= $4\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $5\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference first iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            \n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  WHERE 1 - n.distance >= $5\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "vector reference first filters excludeSource iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND NOT (source_type = $2 AND source_id IS NOT DISTINCT FROM $3::uuid)\n            AND source_type = ANY(string_to_array($7::text, ','))\n            AND source_id::text = ANY(string_to_array($8::text, ','))\n            AND language = ANY(string_to_array($9::text, ','))\n            AND ((attributes @> $10::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $11 AND e->>'t' = $12 AND e->>'ns' IN (SELECT jsonb_array_elements_text($13::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $14::numeric))))\n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  WHERE 1 - n.distance >= $5\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          0.5,
+          5,
+          "faq,article",
+          "22222222-2222-4222-8222-222222222222",
+          "en,ar",
+          "[{\"k\":\"brand\",\"t\":\"string\",\"l\":\"acme\"}]",
+          "price",
+          "number",
+          "[\"shop\"]",
+          "10"
+        ]
+      }
+    ]
+  ],
+  "vector reference chunk excludeChunk iterative manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT set_config('ivfflat.probes', $1, true), set_config('ivfflat.iterative_scan', $2, true), set_config('ivfflat.max_probes', $3, true)",
+        "params": [
+          "10",
+          "relaxed_order",
+          "40"
+        ]
+      },
+      {
+        "sql": "\nWITH ref AS MATERIALIZED (\n  SELECT id AS ref_id, embedding AS ref_emb, chunk_index\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = $2\n    AND source_id = $3::uuid\n    AND chunk_index = $4\n)\nSELECT r.ref_count, d.id, d.content, d.source_type, d.source_id, d.chunk_index, d.metadata,\n       d.attributes::text AS attributes, h.score\nFROM (SELECT count(*) AS ref_count FROM ref) r\nLEFT JOIN LATERAL (\n  SELECT n.id, max(1 - n.distance) AS score\n  FROM ref\n  CROSS JOIN LATERAL (\n          SELECT id, embedding <=> ref.ref_emb AS distance\n          FROM rag_documents\n          WHERE tenant_id = $1\n            AND id NOT IN (SELECT ref_id FROM ref)\n            \n          ORDER BY embedding <=> ref.ref_emb\n          LIMIT $6\n  ) n\n  WHERE 1 - n.distance >= $5\n  GROUP BY n.id\n  ORDER BY max(1 - n.distance) DESC, n.id\n  LIMIT $6\n) h ON true\nLEFT JOIN rag_documents d ON d.id = h.id AND d.tenant_id = $1\nORDER BY h.score DESC NULLS LAST, h.id\n",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "3",
+          0.5,
+          5
+        ]
+      }
+    ]
+  ],
+  "insert manageTransaction=false": [
+    [
+      {
+        "sql": "INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes)\n         VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10::text::jsonb), ($11, $12, $13, $14, $15, $16, $17::vector, $18, $19, $20::text::jsonb)",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          "content 0",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 0",
+          "[{\"ns\":\"global\",\"k\":\"brand\"}]",
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "1",
+          "content 1",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 1",
+          "[]"
+        ]
+      }
+    ]
+  ],
+  "replace manageTransaction=false": [
+    [
+      {
+        "sql": "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      {
+        "sql": "INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes)\n         VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10::text::jsonb), ($11, $12, $13, $14, $15, $16, $17::vector, $18, $19, $20::text::jsonb)",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "0",
+          "content 0",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 0",
+          "[{\"ns\":\"global\",\"k\":\"brand\"}]",
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222",
+          "1",
+          "content 1",
+          "en",
+          "[0.1,0.2,0.3]",
+          "{}",
+          "content 1",
+          "[]"
+        ]
+      }
+    ]
+  ],
+  "replace empty manageTransaction=false": [
+    [
+      {
+        "sql": "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      }
+    ]
+  ],
+  "delete manageTransaction=false": [
+    [
+      {
+        "sql": "DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      }
+    ]
+  ],
+  "retention manageTransaction=false": [
+    [
+      {
+        "sql": "\n    DELETE FROM rag_documents\n    WHERE id IN (\n      SELECT id FROM rag_documents\n      WHERE tenant_id = $1\n        AND source_type = ANY(string_to_array($2::text, ','))\n        AND created_at < $3::timestamptz\n      LIMIT $4\n    )\n    AND tenant_id = $1\n    RETURNING id\n  ",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "faq,article",
+          "2026-01-01T00:00:00.000Z",
+          100
+        ]
+      }
+    ]
+  ],
+  "export no types manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_text\nFROM (\n  SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n    ORDER BY created_at, id\n    LIMIT $3\n) p\nJOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1\nORDER BY p.created_at, p.id\nLIMIT $3",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "2026-02-01T00:00:00.000Z",
+          50
+        ]
+      }
+    ]
+  ],
+  "export one type manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_text\nFROM (\n  SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n      AND source_type = $3\n    ORDER BY created_at, id\n    LIMIT $4\n) p\nJOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1\nORDER BY p.created_at, p.id\nLIMIT $4",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "2026-02-01T00:00:00.000Z",
+          "faq",
+          50
+        ]
+      }
+    ]
+  ],
+  "export two types after cursor manageTransaction=false": [
+    [
+      {
+        "sql": "SELECT d.id, d.source_type, d.source_id, d.chunk_index, d.embedding::text AS embedding_text, d.metadata, d.created_at, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_text\nFROM (\n  SELECT id, created_at FROM (\n    (SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n      AND created_at >= $3::timestamptz\n      AND (created_at, id) > ($4::text::timestamptz, $5::uuid)\n      AND source_type = $6\n    ORDER BY created_at, id\n    LIMIT $8)\n    UNION ALL\n    (SELECT id, created_at FROM rag_documents\n    WHERE tenant_id = $1\n      AND created_at < $2::timestamptz\n      AND created_at >= $3::timestamptz\n      AND (created_at, id) > ($4::text::timestamptz, $5::uuid)\n      AND source_type = $7\n    ORDER BY created_at, id\n    LIMIT $8)\n  ) u\n  ORDER BY created_at, id\n  LIMIT $8\n) p\nJOIN rag_documents d ON d.id = p.id AND d.tenant_id = $1\nORDER BY p.created_at, p.id\nLIMIT $8",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "2026-02-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-15T00:00:00.123456Z",
+          "22222222-2222-4222-8222-222222222222",
+          "faq",
+          "article",
+          50
+        ]
+      }
+    ]
+  ],
+  "catalog": [
+    [
+      {
+        "sql": "SELECT e->>'ns' AS ns, e->>'k' AS k, e->>'t' AS t, e->>'f' AS f,\n       count(DISTINCT (d.source_type, d.source_id)) AS article_count\nFROM (SELECT DISTINCT source_type, source_id, attributes\n  FROM rag_documents\n  WHERE tenant_id = $1 AND attributes <> '[]'::jsonb) d, jsonb_array_elements(d.attributes) e\nGROUP BY e->>'ns', e->>'k', e->>'t', e->>'f'",
+        "params": [
+          "11111111-1111-4111-8111-111111111111"
+        ]
+      },
+      {
+        "sql": "SELECT ns, k, v, article_count FROM (\n  SELECT e->>'ns' AS ns, e->>'k' AS k, e->>'v' AS v,\n         count(DISTINCT (d.source_type, d.source_id)) AS article_count,\n         row_number() OVER (\n           PARTITION BY e->>'ns', e->>'k'\n           ORDER BY count(DISTINCT (d.source_type, d.source_id)) DESC, e->>'v'\n         ) AS rn\n  FROM (SELECT DISTINCT source_type, source_id, attributes\n  FROM rag_documents\n  WHERE tenant_id = $1 AND attributes <> '[]'::jsonb) d, jsonb_array_elements(d.attributes) e\n  WHERE e->>'t' = 'string'\n  GROUP BY e->>'ns', e->>'k', e->>'v'\n) ranked\nWHERE rn <= $2\nORDER BY ns, k, rn",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          20
+        ]
+      },
+      {
+        "sql": "SELECT ns, key, description, type, format, multi, allowed_values\nFROM rag_metadata_registry WHERE tenant_id = $1",
+        "params": [
+          "11111111-1111-4111-8111-111111111111"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "INSERT INTO rag_metadata_registry\n  (tenant_id, ns, key, description, type, format, multi, allowed_values, updated_at)\nSELECT $1::uuid, x.ns, x.key, x.description, x.type, x.format, x.multi, x.allowed_values, NOW()\nFROM jsonb_to_recordset($2::text::jsonb) AS x(\n  ns text, key text, description text, type text, format text, multi boolean, allowed_values jsonb\n)\nON CONFLICT (tenant_id, ns, key) DO UPDATE SET\n  description = EXCLUDED.description,\n  type = EXCLUDED.type,\n  format = EXCLUDED.format,\n  multi = EXCLUDED.multi,\n  allowed_values = EXCLUDED.allowed_values,\n  updated_at = NOW()",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[{\"ns\":\"global\",\"key\":\"brand\",\"description\":\"Brand name\",\"type\":\"string\",\"format\":null,\"multi\":null,\"allowed_values\":[\"Acme\"]}]"
+        ]
+      }
+    ],
+    [
+      {
+        "sql": "DELETE FROM rag_metadata_registry\nWHERE tenant_id = $1\n  AND (ns, key) IN (\n    SELECT x.ns, x.key FROM jsonb_to_recordset($2::text::jsonb) AS x(ns text, key text)\n  )",
+        "params": [
+          "11111111-1111-4111-8111-111111111111",
+          "[{\"ns\":\"global\",\"key\":\"brand\"}]"
+        ]
+      }
+    ]
+  ]
+}

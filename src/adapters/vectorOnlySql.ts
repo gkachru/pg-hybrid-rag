@@ -1,5 +1,6 @@
 import type { VectorSearchParams } from "../types.js";
 import { buildFilters } from "./sqlHelpers.js";
+import { assertIdentifier, DEFAULT_TABLE } from "./tableName.js";
 
 const HIT_COLUMNS = "id, content, source_type, source_id, chunk_index, metadata";
 
@@ -17,7 +18,9 @@ const HIT_COLUMNS = "id, content, source_type, source_id, chunk_index, metadata"
 export function buildVectorSearchSql(
   p: VectorSearchParams,
   iterative: boolean,
+  table = DEFAULT_TABLE,
 ): { sql: string; params: unknown[] } {
+  const source = assertIdentifier(table);
   if (!p.embeddingStr) throw new Error("buildVectorSearchSql requires params.embeddingStr");
 
   const params: unknown[] = [p.tenantId, p.embeddingStr, p.minScore, p.limit];
@@ -31,7 +34,7 @@ SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,
 FROM (
   SELECT ${HIT_COLUMNS}, attributes::text AS attributes,
          embedding <=> $2::vector AS distance
-  FROM rag_documents
+  FROM ${source}
   WHERE tenant_id = $1
     ${f.clause}
   ORDER BY embedding <=> $2::vector
@@ -43,7 +46,7 @@ ORDER BY distance, id
     : `
 SELECT ${HIT_COLUMNS}, attributes::text AS attributes,
        1 - (embedding <=> $2::vector) AS score
-FROM rag_documents
+FROM ${source}
 WHERE tenant_id = $1
   AND 1 - (embedding <=> $2::vector) >= $3
   ${f.clause}
