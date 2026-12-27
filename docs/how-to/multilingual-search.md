@@ -136,7 +136,7 @@ Vector search always returns its nearest chunks, relevant or not, so `minMatch` 
 
 A result found only by the full-text leg never counts as a match, because full-text scores have no fixed scale.
 
-`fallbackMinMatch` overrides `minMatch`, field by field, for steps in a language other than the query's, and for every step when the query's language is unknown. Set it: correct matches score much lower across languages.
+`fallbackMinMatch` overrides `minMatch`, field by field, for steps in a language other than the query's, and for every step when the query's language is unknown. Set it unless you translate the query: correct matches score much lower across languages.
 
 `vectorMinScore` and `keywordMinScore` still apply first, so they must not be above the thresholds. The default `vectorMinScore` of `0.8` is too high for most embedders here; the search throws if it exceeds `minMatch.vector`.
 
@@ -145,11 +145,12 @@ Starting points for `BAAI/bge-m3` and `BAAI/bge-reranker-v2-m3`:
 | Setup | Query's language | Other languages |
 | --- | --- | --- |
 | With reranking (recommended) | `reranker: 0.5` | `reranker: 0.05` |
+| With reranking and a `queryTranslator` | `reranker: 0.5` | `reranker: 0.5` |
 | Vector only, encyclopedia-style text | `vector: 0.55` | `vector: 0.45` |
 | Vector only, FAQ content with questions indexed | `vector: 0.65` | Not measured |
 
 ::: warning Calibrate on your own content
-These values come from a simulation on public question-answering data and two FAQ sets, using the vector and reranker scores only. Vector scores separate good matches from bad ones only moderately, and the right value depends on the content. Run a sample of real queries, including some your content cannot answer, and compare `diagnostics.languageFallback.steps[].topScores` between the two groups. Set the thresholds high for that run (for example `vector: 1, reranker: 1`), so that no step matches and every language reports its scores.
+These values come from small tests on public question-answering data and two FAQ sets. Vector scores separate good matches from bad ones only moderately: in an end-to-end test with 203 questions in six languages, vector-only search returned a wrong answer to about half of the questions the content could not answer, against one in ten with reranking. The right value depends on the content. Run a sample of real queries, including some your content cannot answer, and compare `diagnostics.languageFallback.steps[].topScores` between the two groups. Set the thresholds high for that run (for example `vector: 1, reranker: 1`), so that no step matches and every language reports its scores.
 :::
 
 ### Detect the language
@@ -199,7 +200,7 @@ Return the codes your documents are indexed with: `es`, not `spa`. Detection run
 
 ### Translate the query
 
-With a multilingual embedder the original query already finds content in other languages. A `queryTranslator` improves this: each step in another language then uses the translated query for the embedding, the lexical legs and the reranker. In the simulation above, translation raised the share of correct answers from a fallback language from 66% to 87% with reranking. It used human translations, so expect less from a machine translator.
+With a multilingual embedder the original query already finds content in other languages. A `queryTranslator` improves this: each step in another language then uses the translated query for the embedding, the lexical legs and the reranker. In the same test it raised the share of correct fallback answers from 65% to 74% without reranking; with reranking the gain was small (80% to 84%). It used human translations, so expect less from a machine translator.
 
 ```ts
 import { OpenAiCompatibleTranslator, RagPipeline } from "pg-hybrid-rag";
@@ -219,6 +220,7 @@ const pipeline = new RagPipeline({
 });
 ```
 
+- A translated query is in the language of the content, so its scores are not lower. Do not loosen the threshold for it: with `reranker: 0.05`, translated queries got a wrong answer to 28% of the unanswerable questions, against 14% with `0.5`, for the same share of correct answers.
 - It adds one translation call and one embedding call per fallback step, and nothing when the query's own language answers.
 - If translation fails or exceeds `queryTranslationTimeoutMs` (default `500`), that step uses the original query and logs a warning.
 - The user's query text is sent to the translation service. Check that your data policy allows it.
