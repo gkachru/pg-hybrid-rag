@@ -11,7 +11,7 @@ The vector leg needs an embedding model for both indexing and search. This guide
 
 ### 1. Choose a model and its dimension
 
-`recommendForLanguage` returns a starting point for a language: a model, its dimension, its maximum input length and a `vectorMinScore`.
+`recommendForLanguage` returns a starting point for a language: a model, its dimension, its maximum input length, and the `vectorMinScore` and `keywordMinScore` to start with.
 
 ```ts
 import { recommendForLanguage } from "pg-hybrid-rag";
@@ -21,9 +21,10 @@ const rec = recommendForLanguage("de");
 // rec.dimensions      1024
 // rec.maxTokens       8192   (truncation ceiling, not a chunk size)
 // rec.vectorMinScore  0.4
+// rec.keywordMinScore 0.35   (0.6 for Thai)
 ```
 
-It returns the same model for every language, with the language-specific flags (`stemming`, `needsNormalization`, `isCjk`) set per language. `stemming` and `isCjk` match the exact code, as the database routes it (`en-GB` reports `stemming: "none"`); `needsNormalization` uses the base code. Treat the values as a starting point and validate them on your own queries.
+It returns the same model for every language, with the language-specific flags (`stemming`, `needsNormalization`, `isCjk`) set per language. `stemming` and `isCjk` match the exact code, as the database routes it (`en-GB` reports `stemming: "none"`); `needsNormalization` and `keywordMinScore` use the base code. Treat the values as a starting point and validate them on your own queries.
 
 Keep these constraints in mind:
 

@@ -20,6 +20,8 @@
   to 10 MB and error bodies to 1 KB.
 - Limits on saved configs and connections: see the pipeline config reference. For example, `overlap`
   (default 75) is at most half of the chunk size. `activate` and the first `load` validate again.
+- `recommendForLanguage` returns `keywordMinScore`: `0.6` for Thai, `0.35` for other languages. The
+  search default stays `0.35`.
 - Saved configs can set `index.attributeLimits` and `search.filterLimits`.
 - Optional `table` on `PostgresRagDatabase` and `CachingMetadataCatalog`, `chunker` and
   `indexText()` on `RagIndexer`, and `searchDefaults` on `RagPipeline`.

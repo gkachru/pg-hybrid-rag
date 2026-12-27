@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { detectLanguage } from "../src/language.js";
 import { normalizeForLanguage } from "../src/normalize.js";
+import { DEFAULTS } from "../src/RagPipeline.js";
 import {
   CJK_LANGUAGES,
   RECOMMENDED_DIMENSIONS,
@@ -25,12 +26,24 @@ describe("recommendForLanguage", () => {
     }
   });
 
+  it("recommends keywordMinScore 0.6 for Thai, matched on the base code", () => {
+    expect(recommendForLanguage("th").keywordMinScore).toBe(0.6);
+    expect(recommendForLanguage("th-TH").keywordMinScore).toBe(0.6);
+  });
+
+  it("recommends the library default keywordMinScore for every other language", () => {
+    for (const lang of ["ar", "ar-SA", "zh", ""]) {
+      expect(recommendForLanguage(lang).keywordMinScore).toBe(DEFAULTS.keywordMinScore);
+    }
+  });
+
   it("resolves the representative per-language structural table", () => {
     expect(recommendForLanguage("en")).toEqual({
       embedder: "BAAI/bge-m3",
       dimensions: 1024,
       maxTokens: 8192,
       vectorMinScore: 0.4,
+      keywordMinScore: 0.35,
       stemming: "english",
       needsNormalization: false,
       isCjk: false,
@@ -83,6 +96,7 @@ describe("recommendForLanguage", () => {
       dimensions: 1024,
       maxTokens: 8192,
       vectorMinScore: 0.4,
+      keywordMinScore: 0.35,
       stemming: "none",
       needsNormalization: false,
       isCjk: false,

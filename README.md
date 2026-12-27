@@ -97,7 +97,7 @@ await indexer.index("product", productId, chunks, "en"); // productId: a UUID st
 
 The `language` option is required on every search. Postgres stems English, Spanish, French, German, Italian, Portuguese, Romanian and Arabic natively. Other languages, including Hindi, Malay, Sinhalese and Thai, use the `simple` configuration, and the vector and trigram legs carry recall for them. Chinese, Japanese and Korean use pg_bigm for keyword search when `cjk: true` is set.
 
-Language codes match exactly: an unlisted regional code such as `pt-BR` falls back to `simple`. `recommendForLanguage(code)` returns calibrated starting points (embedder, dimensions, `vectorMinScore`, normalization and CJK flags) for a language.
+Language codes match exactly: an unlisted regional code such as `pt-BR` falls back to `simple`. `recommendForLanguage(code)` returns calibrated starting points (embedder, dimensions, `vectorMinScore`, `keywordMinScore`, normalization and CJK flags) for a language.
 
 See the [language support reference](https://gkachru.github.io/pg-hybrid-rag/reference/languages) for the full code table, and [Search multilingual content](https://gkachru.github.io/pg-hybrid-rag/how-to/multilingual-search) for setup.
 

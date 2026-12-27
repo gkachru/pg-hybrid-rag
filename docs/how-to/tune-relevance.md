@@ -115,6 +115,50 @@ for (const row of vectorRows) {
 
 Run this for a sample of your evaluation queries. Set `vectorMinScore` just below the scores of most relevant chunks, then confirm with `evaluate()`. A lower floor admits weaker matches into fusion, so check that precision holds.
 
+## Set keywordMinScore for your language
+
+The best value depends on the language and on which other features you use. No single value suits all of them, so the default stays at `0.35`:
+
+| Language and setup | Starting point |
+| --- | --- |
+| Arabic | `0.35` |
+| Thai | `0.6` |
+| English with the vector leg | `0.35`; higher values made little difference |
+| English without the vector leg (`vectorWeight: 0`) | `0.35`; higher values found far fewer matches |
+| Arabic with [BM25](/how-to/bm25) and [reranking of 30 candidates](/how-to/rerank) | Skip the leg: `keywordWeight: 0` |
+| Other languages | `0.35`; not measured |
+
+`recommendForLanguage(code).keywordMinScore` returns the value for a language:
+
+```ts
+import { recommendForLanguage } from "pg-hybrid-rag";
+
+const { vectorMinScore, keywordMinScore } = recommendForLanguage("th"); // 0.4, 0.6
+await pipeline.search("วิธีเปลี่ยนรหัสผ่าน", { language: "th", vectorMinScore, keywordMinScore });
+```
+
+These come from the repository's Arabic and Thai benchmarks, and a small English test that searches this documentation by section heading. All use `bge-m3` with `vectorMinScore: 0`. The values are nDCG@10; higher is better:
+
+| Test | `0.35` | `0.5` | `0.6` | Leg off |
+| --- | --- | --- | --- | --- |
+| Arabic, question and answer indexed | .925 | .897 | .879 | .864 |
+| Arabic, with BM25 | .955 | .943 | .942 | .934 |
+| Arabic, with reranking | .951 | .926 | .918 | .911 |
+| Arabic, with BM25 and 30 candidates reranked | .972 | .972 | .972 | .972 |
+| Arabic, answers only | .668 | .663 | .670 | .662 |
+| Thai | .747 | .801 | .823 | .814 |
+| Thai, with reranking | .800 | .827 | .831 | .831 |
+| Thai, reworded queries | .671 | .661 | .666 | .666 |
+| Thai, reworded queries, with reranking | .726 | .738 | .738 | .738 |
+| English | .368 | .359 | .365 | .376 |
+| English, without the vector leg | .231 | .181 | .115 | .073 |
+
+The Thai tests have 25 questions, each asked in three ways, and did not use a segmenter. Confirm the value on your own set.
+
+The setting also decides how much the leg costs. At `0.35` most chunks can be candidates, which gets slow for a tenant with tens of thousands of chunks. A higher value or `keywordWeight: 0` makes the search faster; whether it costs quality depends on your language, as above. See [Indexes and performance](/explanation/indexes-and-performance#writing-predicates-the-index-can-use).
+
+With [language fallback](/how-to/multilingual-search#set-the-thresholds), `keywordMinScore` must not be above `minMatch.keyword`.
+
 ## Adjust leg weights
 
 Weights scale each leg's contribution in both fusion methods.
@@ -148,7 +192,7 @@ Evaluate both on your set; neither wins everywhere.
 ## Trim weak results
 
 - `minRelevance` drops fused results below a fraction of the top fused score. `0.5` keeps results scoring at least half the best one. It applies before reranking.
-- `keywordMinScore` sets how similar a chunk's words must be to the query for the keyword leg. Raise it to cut fuzzy matches; lower it to catch misspellings and partial words. It also sets the cost of the leg: at the default `0.35` most chunks can be candidates, which gets slow for a tenant with tens of thousands of chunks. Try `0.5` to `0.6` on your evaluation set, or skip the leg with `keywordWeight: 0`. See [Indexes and performance](/explanation/indexes-and-performance#writing-predicates-the-index-can-use).
+- `keywordMinScore` sets how similar a chunk's words must be to the query for the keyword leg. Raise it to cut fuzzy matches; lower it to catch misspellings and partial words. The best value depends on the language; see [Set keywordMinScore for your language](#set-keywordminscore-for-your-language).
 - With reranking, use the reranker cutoffs instead; see [Rerank results](/how-to/rerank#drop-unrelated-results).
 
 ## Widen the candidate pool
