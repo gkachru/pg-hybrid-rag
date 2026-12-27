@@ -5,8 +5,8 @@ import { applyScores, postRerank, type RerankHttpConfig } from "./rerankHttp.js"
 
 export interface TeiRerankerConfig extends RerankHttpConfig {
   /**
-   * Max texts per request (default: 32, TEI's default `--max-client-batch-size`). Raise it only
-   * when the server's limit is higher.
+   * Max texts per request (default: 8, which common server settings accept). Raise it up to the
+   * server's `max_client_batch_size` (reported by `GET /info`) for fewer requests.
    */
   batchSize?: number;
 }
@@ -23,7 +23,7 @@ export class TeiReranker implements RerankerProvider {
 
   constructor(config: TeiRerankerConfig) {
     defineHidden(this, "config", config);
-    this.batchSize = config.batchSize ?? 32;
+    this.batchSize = config.batchSize ?? 8;
     if (!Number.isInteger(this.batchSize) || this.batchSize < 1) {
       throw new Error(`TeiReranker batchSize must be a positive integer, got ${this.batchSize}`);
     }

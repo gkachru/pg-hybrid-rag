@@ -105,7 +105,7 @@ Three-way hybrid search fused via RRF:
 | `src/metadata/compileFilter.ts` | Compiles a validated filter to parameterized SQL (GIN-friendly `@>` containment where possible) |
 | `src/metadata/briefing.ts` | Renders the tenant catalog into a bounded prompt briefing for the filter model |
 | `src/adapters/CachingMetadataCatalog.ts` | Per-tenant catalog (observed + registered keys), TTL cache, `register`/`unregister`/`describe` |
-| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts` | Fetch-based `RerankerProvider`s (shared request logic in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 32) |
+| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts`, `LlamaCppReranker.ts` | Fetch-based `RerankerProvider`s (shared request logic in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 8, as servers often cap requests at 8); llama.cpp returns raw logits for bge-style models, so `LlamaCppReranker` applies the sigmoid (`normalizeScores: false` for Qwen3, which the server already normalizes) |
 | `src/adapters/httpClient.ts` | Shared by all HTTP adapters: timeout, retry, capped response bodies, errors without key/URL/`cause` |
 | `src/adapters/tableName.ts` | `rag_documents` defaults, `StoreTable`, `assertIdentifier` (required before any table/index name is inlined) |
 | `src/config/registry.ts`, `definitions.ts`, `parseOptions.ts` | Provider registry, built-in definitions (reject `apiKey`/`baseUrl` in options), option parsing |

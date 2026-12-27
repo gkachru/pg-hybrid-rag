@@ -15,8 +15,9 @@
 - `PipelineFactory.load(..., { fresh: true })` reads the config and store rows from the database.
   Use it for indexing and deleting.
 - `ProviderDefinition` members `check` and `requiresFeature`.
+- `LlamaCppReranker` for `llama-server --reranking`. It converts llama.cpp's raw scores to 0 to 1.
 - `CohereCompatibleReranker` and `TeiReranker`. `TeiReranker` splits large inputs into requests of
-  `batchSize` (default 32). Timeouts are not retried, redirects are refused, responses are limited
+  `batchSize` (default 8). Timeouts are not retried, redirects are refused, responses are limited
   to 10 MB and error bodies to 1 KB.
 - Limits on saved configs and connections: see the pipeline config reference. For example, `overlap`
   (default 75) is at most half of the chunk size. `activate` and the first `load` validate again.

@@ -57,7 +57,7 @@ This is normal without a cutoff: vector search returns the nearest chunks, relev
 ### Reranking has no effect
 
 - **`rerank: true` is missing on the search, or `reranker` on the pipeline.** Both are needed, and neither omission throws.
-- **The reranker fails.** Look for the warning "Reranker failed, falling back to RRF results".
+- **The reranker fails.** Look for the warning "Reranker failed, falling back to RRF results". Common causes are [TEI's batch limit](/how-to/rerank#match-tei-s-batch-limit) and, on llama.cpp, [a chunk that is too long](/how-to/rerank#use-a-llama-cpp-server).
 - **It has nothing to reorder.** By default it sees only `topK` candidates. Raise [`rerankCandidates`](/how-to/rerank#rerank-a-deeper-candidate-set).
 
 ## Language fallback

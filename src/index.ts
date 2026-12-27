@@ -14,6 +14,8 @@ export { Bm25Fts } from "./adapters/fts/Bm25Fts.js";
 export { TsvectorFts } from "./adapters/fts/TsvectorFts.js";
 export type { IntlSegmenterAdapterConfig } from "./adapters/IntlSegmenter.js";
 export { IntlSegmenterAdapter } from "./adapters/IntlSegmenter.js";
+export type { LlamaCppRerankerConfig } from "./adapters/LlamaCppReranker.js";
+export { LlamaCppReranker } from "./adapters/LlamaCppReranker.js";
 export type { OpenAiCompatibleEmbedderConfig } from "./adapters/OpenAiCompatibleEmbedder.js";
 export {
   EmbeddingApiError,

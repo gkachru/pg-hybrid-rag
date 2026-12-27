@@ -1,15 +1,16 @@
 # Rerankers
 
-The package ships two HTTP implementations of [`RerankerProvider`](/reference/interfaces#rerankerprovider). For usage, see [Rerank results](/how-to/rerank).
+The package ships three HTTP implementations of [`RerankerProvider`](/reference/interfaces#rerankerprovider). For usage, see [Rerank results](/how-to/rerank).
 
 ```ts
-import { CohereCompatibleReranker, RagPipeline, TeiReranker } from "pg-hybrid-rag";
+import { CohereCompatibleReranker, LlamaCppReranker, RagPipeline, TeiReranker } from "pg-hybrid-rag";
 
 const reranker = new CohereCompatibleReranker({
   baseUrl: "http://localhost:7997",
   model: "BAAI/bge-reranker-v2-m3",
 });
 const tei = new TeiReranker({ baseUrl: "http://localhost:8080" });
+const llamaCpp = new LlamaCppReranker({ baseUrl: "http://localhost:8012" });
 const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 ```
 
@@ -19,8 +20,9 @@ const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 |---|---|---|---|
 | `baseUrl` | `string` | required | The request goes to `<baseUrl>/rerank`. Must be an `http` or `https` URL without a user name or password; otherwise the call throws, without printing the URL. |
 | `apiKey` | `string` | none | Sent as `Authorization: Bearer <apiKey>`. |
-| `model` | `string` | required | `CohereCompatibleReranker` only. |
-| `batchSize` | `number` | `32` | `TeiReranker` only: maximum texts per request, matching TEI's default `--max-client-batch-size`. Raise it only when the server's limit is higher. Must be a positive integer. |
+| `model` | `string` | required for `CohereCompatibleReranker` | Optional for `LlamaCppReranker`, for a server that hosts several models. `TeiReranker` has no such option. |
+| `normalizeScores` | `boolean` | `true` | `LlamaCppReranker` only: convert raw scores to 0 to 1 with the sigmoid. Set `false` for models whose scores llama.cpp already normalizes, such as Qwen3 rerankers. |
+| `batchSize` | `number` | `8` | `TeiReranker` only: maximum texts per request. The server's limit is `max_client_batch_size` in `GET <baseUrl>/info`; a larger request is refused with 422. Must be a positive integer. |
 | `timeoutMs` | `number` | `5000` | Per request; `0` disables it. A timed-out request is not retried. |
 | `maxRetries` | `number` | `1` | Retries on 429, 5xx and network errors. |
 | `retryBaseDelayMs` | `number` | `250` | Base delay for exponential backoff. |
@@ -31,8 +33,9 @@ const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 |---|---|---|
 | `CohereCompatibleReranker` | `{ model, query, documents }` | `{ results: [{ index, relevance_score }] }` |
 | `TeiReranker` | `{ query, texts, truncate: true }` | `[{ index, score }]` |
+| `LlamaCppReranker` | `{ query, documents }`, plus `model` when set | `{ results: [{ index, relevance_score }] }` |
 
-`rerank(query, results, topN)` returns the inputs with `score` replaced by the service's score, best first, cut to `topN`. Inputs the service does not score are left out. An empty input returns `[]` without a request.
+`rerank(query, results, topN)` returns the inputs with `score` replaced by the service's score (converted as above by `LlamaCppReranker`), best first, cut to `topN`. Inputs the service does not score are left out. An empty input returns `[]` without a request.
 
 `TeiReranker` sends more than `batchSize` results as parallel requests and ranks all scores together. If any request fails, the call fails.
 

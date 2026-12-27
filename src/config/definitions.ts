@@ -3,6 +3,7 @@ import { EldLanguageDetector, type EldLike } from "../adapters/EldLanguageDetect
 import { Bm25Fts } from "../adapters/fts/Bm25Fts.js";
 import { TsvectorFts } from "../adapters/fts/TsvectorFts.js";
 import { IntlSegmenterAdapter } from "../adapters/IntlSegmenter.js";
+import { LlamaCppReranker } from "../adapters/LlamaCppReranker.js";
 import { OpenAiCompatibleEmbedder } from "../adapters/OpenAiCompatibleEmbedder.js";
 import { OpenAiCompatibleFilterModel } from "../adapters/OpenAiCompatibleFilterModel.js";
 import { OpenAiCompatibleTranslator } from "../adapters/OpenAiCompatibleTranslator.js";
@@ -191,6 +192,14 @@ export function registerBuiltIns(registry: ProviderRegistry): void {
     defineRemote<"reranker">(
       { batchSize, ...requestOptions },
       (options, connection) => new TeiReranker({ ...options, ...connection }),
+    ),
+  );
+  registry.register(
+    "reranker",
+    "llama-cpp",
+    defineRemote<"reranker">(
+      { model: { type: "string" }, normalizeScores: { type: "boolean" }, ...requestOptions },
+      (options, connection) => new LlamaCppReranker({ ...options, ...connection }),
     ),
   );
   registry.register(

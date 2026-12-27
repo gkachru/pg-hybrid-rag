@@ -3,6 +3,7 @@ import { CohereCompatibleReranker } from "../src/adapters/CohereCompatibleRerank
 import type { EldLike } from "../src/adapters/EldLanguageDetector.js";
 import { Bm25Fts } from "../src/adapters/fts/Bm25Fts.js";
 import { TsvectorFts } from "../src/adapters/fts/TsvectorFts.js";
+import { LlamaCppReranker } from "../src/adapters/LlamaCppReranker.js";
 import { TeiReranker } from "../src/adapters/TeiReranker.js";
 import { Chunker } from "../src/Chunker.js";
 import { eldDefinition } from "../src/config/definitions.js";
@@ -39,7 +40,8 @@ describe("ProviderRegistry", () => {
 
   it("lists the registered names for an unknown one", () => {
     expect(() => createDefaultRegistry().get("reranker", "nope")).toThrow(
-      new UnknownProviderError("reranker", "nope", ["cohere-compatible", "tei"]).message,
+      new UnknownProviderError("reranker", "nope", ["cohere-compatible", "tei", "llama-cpp"])
+        .message,
     );
     expect(() => createDefaultRegistry().get("languageDetector", "eld")).toThrow(/none/);
   });
@@ -51,6 +53,7 @@ describe("ProviderRegistry", () => {
       ["chunker", "built-in"],
       ["reranker", "cohere-compatible"],
       ["reranker", "tei"],
+      ["reranker", "llama-cpp"],
       ["normalizer", "language"],
       ["segmenter", "intl"],
       ["fts", "tsvector"],
@@ -67,6 +70,7 @@ describe("ProviderRegistry", () => {
       ["embedder", "openai-compatible"],
       ["reranker", "cohere-compatible"],
       ["reranker", "tei"],
+      ["reranker", "llama-cpp"],
       ["filterModel", "openai-compatible"],
       ["queryTranslator", "openai-compatible"],
     ] as const) {
@@ -170,6 +174,16 @@ describe("built-in definitions", () => {
       await build("filterModel", "openai-compatible", { model: "m", briefing: { maxKeys: 5 } }),
     ).toBeDefined();
     expect(await build("queryTranslator", "openai-compatible", { model: "m" })).toBeDefined();
+  });
+
+  it("builds the llama.cpp reranker and checks its options and connection", async () => {
+    for (const options of [{}, { model: "m", normalizeScores: false, timeoutMs: 100 }]) {
+      expect(await build("reranker", "llama-cpp", options)).toBeInstanceOf(LlamaCppReranker);
+    }
+    const definition = createDefaultRegistry().get("reranker", "llama-cpp");
+    expect(() => definition.parse({ batchSize: 2 })).toThrow("batchSize");
+    expect(() => definition.parse({ normalizeScores: "no" })).toThrow("normalizeScores");
+    await expect(build("reranker", "llama-cpp", {}, {})).rejects.toThrow("connection");
   });
 
   it("validates the nested briefing option", () => {

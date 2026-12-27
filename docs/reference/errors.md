@@ -45,8 +45,8 @@ All classes extend `Error` and set `name` to the class name, so `instanceof` and
 | [`ConfigNotFoundError`](#confignotfounderror) | `PipelineConfigStore.activate`, `PipelineFactory.load` | none | No |
 | [`UnknownProviderError`](#unknownprovidererror) | `ProviderRegistry.get`, `StoreManager`, `PipelineFactory.load` | none | No |
 | [`StoreError`](#storeerror) | `StoreManager`, `PipelineConfigStore`, `PipelineFactory` | `store: string` | When a `loading` store becomes `ready` |
-| [`RerankerApiError`](#rerankerapierror) | `CohereCompatibleReranker`, `TeiReranker` | `status: number` | For 429 and 5xx |
-| [`RerankerResponseError`](#rerankerresponseerror) | `CohereCompatibleReranker`, `TeiReranker` | none | No |
+| [`RerankerApiError`](#rerankerapierror) | `CohereCompatibleReranker`, `TeiReranker`, `LlamaCppReranker` | `status: number` | For 429 and 5xx |
+| [`RerankerResponseError`](#rerankerresponseerror) | `CohereCompatibleReranker`, `TeiReranker`, `LlamaCppReranker` | none | No |
 
 ## AttributeFiltersUnsupportedError
 
@@ -250,7 +250,7 @@ These are thrown as plain `Error` (or `AggregateError`), so match them by messag
 | `new OpenAiCompatibleTranslator` | `maxTokens` is set and not a positive integer. | `OpenAiCompatibleTranslator: maxTokens must be` |
 | `new RagPipeline` | A `filterLimits` value is not a positive integer. | `filterLimits.<name> must be a positive integer` |
 | `RagIndexer.index` | The embedder returned a different number of vectors than chunks. | `Embedder returned` |
-| `CohereCompatibleReranker.rerank`, `TeiReranker.rerank` | `apiKey` is not a valid HTTP header value. The message does not include it. | `Reranker apiKey contains characters` |
+| `rerank` of `CohereCompatibleReranker`, `TeiReranker` and `LlamaCppReranker` | `apiKey` is not a valid HTTP header value. The message does not include it. | `Reranker apiKey contains characters` |
 | `new TeiReranker` | `batchSize` is not a positive integer. | `TeiReranker batchSize must be` |
 | `RagIndexer.indexText` | No `chunker` on the config, or a blank `language`. | `RagIndexer.indexText requires` |
 | `new PostgresRagDatabase` | A custom `table` without `indexPrefix`, or with an FTS strategy lacking `supportsCustomTable`; a custom `indexPrefix` without a custom `table`. | `indexPrefix is required` / `The configured FTS strategy does not support` / `indexPrefix "<prefix>" needs` |

@@ -71,6 +71,7 @@ const ADDED = [
   "eldDefinition",
   "CohereCompatibleReranker",
   "TeiReranker",
+  "LlamaCppReranker",
   "RerankerApiError",
   "RerankerResponseError",
 ];

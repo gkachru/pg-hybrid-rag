@@ -95,6 +95,7 @@ These apply to saved configs and store definitions. Classes you construct in cod
 | `chunker` | `built-in` | `chunkSize` or `tokenLimit` (not both), `overlap` | No |
 | `reranker` | `cohere-compatible` | **`model`**, `timeoutMs`, `maxRetries`, `retryBaseDelayMs` | Yes |
 | `reranker` | `tei` | `batchSize`, `timeoutMs`, `maxRetries`, `retryBaseDelayMs` | Yes |
+| `reranker` | `llama-cpp` | `model`, `normalizeScores`, `timeoutMs`, `maxRetries`, `retryBaseDelayMs` | Yes |
 | `normalizer` | `language` | `foldAlefMaqsura`, `foldTaaMarbuta` | No |
 | `segmenter` | `intl` | **`languages`** (`string[]`) | No |
 | `fts` | `tsvector` | none | No |

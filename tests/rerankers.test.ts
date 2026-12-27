@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
+import { inspect } from "node:util";
 import { CohereCompatibleReranker } from "../src/adapters/CohereCompatibleReranker.js";
+import { LlamaCppReranker } from "../src/adapters/LlamaCppReranker.js";
 import { RerankerApiError, RerankerResponseError } from "../src/adapters/rerankHttp.js";
 import { TeiReranker } from "../src/adapters/TeiReranker.js";
+import type { RagDatabase } from "../src/interfaces.js";
+import { RagPipeline } from "../src/RagPipeline.js";
 import type { RagResult } from "../src/types.js";
 
 const realFetch = globalThis.fetch;
@@ -55,6 +59,15 @@ const kinds = [
     reply: (entries: Array<[unknown, unknown]>) =>
       json(entries.map(([index, score]) => ({ index, score }))),
     body: { query: "q", texts: ["a", "b", "c"], truncate: true },
+  },
+  {
+    // Conversion off: the shared assertions compare the scores as sent.
+    name: "LlamaCppReranker",
+    make: (extra: object = {}) =>
+      new LlamaCppReranker({ ...base, normalizeScores: false, ...extra }),
+    reply: (entries: Array<[unknown, unknown]>) =>
+      json({ results: entries.map(([index, s]) => ({ index, relevance_score: s })) }),
+    body: { query: "q", documents: ["a", "b", "c"] },
   },
 ];
 
@@ -252,9 +265,19 @@ describe("TeiReranker batching", () => {
     return batches;
   }
 
+  it("sends requests of 8 by default and merges their scores", async () => {
+    const batches = installTei();
+    const twenty = many.slice(0, 20);
+    const out = await new TeiReranker(base).rerank("q", twenty, 20);
+    expect(batches.map((b) => b.length)).toEqual([8, 8, 4]);
+    expect(out).toEqual(
+      twenty.map((r, i) => ({ ...r, score: (i * 37) % 70 })).sort((a, b) => b.score - a.score),
+    );
+  });
+
   it("test_tei_batches_over_limit", async () => {
     const batches = installTei();
-    const out = await new TeiReranker(base).rerank("q", many, 5);
+    const out = await new TeiReranker({ ...base, batchSize: 32 }).rerank("q", many, 5);
     expect(batches.map((b) => b.length)).toEqual([32, 32, 6]);
     expect(batches.flat()).toEqual(many.map((r) => r.content));
     const expected = many
@@ -272,18 +295,90 @@ describe("TeiReranker batching", () => {
 
   it("test_tei_one_batch_unchanged", async () => {
     const batches = installTei();
-    await new TeiReranker(base).rerank("q", many.slice(0, 32), 5);
-    expect(batches).toEqual([many.slice(0, 32).map((r) => r.content)]);
+    await new TeiReranker(base).rerank("q", many.slice(0, 8), 5);
+    expect(batches).toEqual([many.slice(0, 8).map((r) => r.content)]);
   });
 
   it("test_tei_batch_failure_fails_call", async () => {
     installTei("32");
-    await expect(new TeiReranker(base).rerank("q", many, 5)).rejects.toThrow(RerankerApiError);
+    const reranker = new TeiReranker({ ...base, batchSize: 32 });
+    await expect(reranker.rerank("q", many, 5)).rejects.toThrow(RerankerApiError);
   });
 
   it("rejects a batchSize that is not a positive integer", () => {
     for (const batchSize of [0, -1, 1.5, Number.NaN]) {
       expect(() => new TeiReranker({ ...base, batchSize })).toThrow(/batchSize/);
     }
+  });
+});
+
+describe("LlamaCppReranker scores", () => {
+  const answer = (...scores: number[]) =>
+    installFetch(json({ results: scores.map((s, index) => ({ index, relevance_score: s })) }));
+
+  it("applies the sigmoid to raw logits by default", async () => {
+    answer(3.2998, -3.2591, -11.0277);
+    const out = await new LlamaCppReranker(base).rerank("q", docs, 3);
+    expect(out.map((r) => r.content)).toEqual(["a", "b", "c"]);
+    expect(out[0].score).toBeCloseTo(0.9644, 4);
+    expect(out[1].score).toBeCloseTo(0.037, 4);
+    expect(out[2].score).toBeCloseTo(0, 4);
+    expect(out[0]).toEqual({ ...docs[0], score: out[0].score });
+  });
+
+  it("returns scores unchanged with normalizeScores false", async () => {
+    answer(0.9, 0.2, 0);
+    const reranker = new LlamaCppReranker({ ...base, normalizeScores: false });
+    expect((await reranker.rerank("q", docs, 3)).map((r) => r.score)).toEqual([0.9, 0.2, 0]);
+  });
+
+  it("sends model only when set", async () => {
+    let calls = answer(1);
+    await new LlamaCppReranker(base).rerank("q", docs, 1);
+    expect(calls[0].body).toEqual({ query: "q", documents: ["a", "b", "c"] });
+    calls = answer(1);
+    await new LlamaCppReranker({ ...base, model: "m" }).rerank("q", docs, 1);
+    expect(calls[0].body).toEqual({ model: "m", query: "q", documents: ["a", "b", "c"] });
+  });
+
+  it("orders by the raw score, before the sigmoid rounds it to 1", async () => {
+    answer(40, 50);
+    const out = await new LlamaCppReranker(base).rerank("q", docs, 2);
+    expect(out.map((r) => [r.content, r.score])).toEqual([
+      ["b", 1],
+      ["a", 1],
+    ]);
+  });
+
+  it("maps a huge negative logit to 0", async () => {
+    answer(-1e6);
+    const [first] = await new LlamaCppReranker(base).rerank("q", docs, 1);
+    expect(first.score).toBe(0);
+  });
+
+  it("hides the apiKey and baseUrl", () => {
+    const reranker = new LlamaCppReranker({ baseUrl: "http://hidden-host", apiKey: "sk-secret" });
+    const out = `${inspect(reranker, { depth: 8 })}${JSON.stringify(reranker)}`;
+    expect(out).not.toContain("hidden-host");
+    expect(out).not.toContain("sk-secret");
+  });
+
+  it("keeps relevant results through the pipeline's default cutoffs", async () => {
+    answer(3.3, -3.26);
+    const db = {
+      hybridSearch: mock(async () => ({
+        vectorRows: docs.slice(0, 2).map((d) => ({ ...d, id: d.sourceId, metadata: "{}" })),
+        keywordRows: [],
+        ftsRows: [],
+      })),
+    } as unknown as RagDatabase;
+    const pipeline = new RagPipeline({
+      tenantId: "t",
+      db,
+      embedder: { embed: async () => [[1]], embedQuery: async () => [1] },
+      reranker: new LlamaCppReranker(base),
+    });
+    const out = await pipeline.search("q", { rerank: true, language: "en" });
+    expect(out.map((r) => r.content)).toEqual(["a", "b"]);
   });
 });

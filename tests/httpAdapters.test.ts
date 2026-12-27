@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { inspect } from "node:util";
 import { CohereCompatibleReranker } from "../src/adapters/CohereCompatibleReranker.js";
+import { LlamaCppReranker } from "../src/adapters/LlamaCppReranker.js";
 import { OpenAiCompatibleEmbedder } from "../src/adapters/OpenAiCompatibleEmbedder.js";
 import { OpenAiCompatibleFilterModel } from "../src/adapters/OpenAiCompatibleFilterModel.js";
 import { OpenAiCompatibleTranslator } from "../src/adapters/OpenAiCompatibleTranslator.js";
@@ -75,6 +76,7 @@ const rerankers = [
     make: (o: Settings = {}) => new CohereCompatibleReranker(settings(o)),
   },
   { name: "TEI reranker", make: (o: Settings = {}) => new TeiReranker(settings(o)) },
+  { name: "llama.cpp reranker", make: (o: Settings = {}) => new LlamaCppReranker(settings(o)) },
 ];
 
 function answer(make: () => Response): void {
@@ -225,6 +227,7 @@ const replies: Record<string, unknown> = {
   "filter model": chat('{"filter":null}'),
   "Cohere reranker": { results: [{ index: 0, relevance_score: 1 }] },
   "TEI reranker": [{ index: 0, score: 1 }],
+  "llama.cpp reranker": { results: [{ index: 0, relevance_score: 1 }] },
 };
 const proxied = <T extends object>(target: T): T => new Proxy(target, {});
 const ctx = { tenantId: "t", from: null, to: "en" };
@@ -235,6 +238,7 @@ const throughProxy = [
     proxied(new OpenAiCompatibleFilterModel(settings({}))).generateFilter("q", { keys: [] }, ctx),
   () => proxied(new CohereCompatibleReranker(settings({}))).rerank("q", docs, 1),
   () => proxied(new TeiReranker(settings({}))).rerank("q", docs, 1),
+  () => proxied(new LlamaCppReranker(settings({}))).rerank("q", docs, 1),
 ];
 
 // Tracing and mocking tools wrap instances this way.

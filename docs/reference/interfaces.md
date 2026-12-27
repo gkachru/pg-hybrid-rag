@@ -23,7 +23,7 @@ import type {
 | [`TextChunker`](#textchunker) | `RagIndexer.indexText`, the `chunker` provider kind | `Chunker` |
 | [`StopWordsProvider`](#stopwordsprovider) | `RagPipeline` (optional) | `CachingStopWordsLoader` |
 | [`SynonymProvider`](#synonymprovider) | `RagPipeline` (optional) | `CachingSynonymLoader` |
-| [`RerankerProvider`](#rerankerprovider) | `RagPipeline` (optional) | [`CohereCompatibleReranker`, `TeiReranker`](/reference/rerankers) |
+| [`RerankerProvider`](#rerankerprovider) | `RagPipeline` (optional) | [`CohereCompatibleReranker`, `TeiReranker`, `LlamaCppReranker`](/reference/rerankers) |
 | [`Normalizer`](#normalizer) | `RagPipeline`, `RagIndexer` (optional) | `LanguageNormalizer` |
 | [`Segmenter`](#segmenter) | `RagPipeline`, `RagIndexer`, `PostgresRagDatabase`, `Chunker` (optional) | `IntlSegmenterAdapter` |
 | [`RagLogger`](#raglogger) | Pipeline and indexer (optional) | None (no-op default) |
