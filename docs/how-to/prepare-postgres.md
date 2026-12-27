@@ -99,7 +99,14 @@ With all three libraries preloaded, you can enable VectorChord, BM25 or CJK supp
    CREATE EXTENSION IF NOT EXISTS pg_bigm;
    ```
 
-5. Continue with [Run migrations](/how-to/run-migrations).
+5. **On PostgreSQL 13 and 14, and on databases upgraded from them, restrict the `public` schema.** There every role can create objects in it. Remove that right, then grant `CREATE` to the role that runs migrations:
+
+   ```sql
+   REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+   GRANT CREATE ON SCHEMA public TO rag_owner;  -- your migration role
+   ```
+
+6. Continue with [Run migrations](/how-to/run-migrations).
 
 ### Managed PostgreSQL
 

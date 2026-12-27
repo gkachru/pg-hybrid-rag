@@ -5,13 +5,13 @@ The vector leg needs an embedding model for both indexing and search. This guide
 ## Before you begin
 
 - An embedding endpoint. `OpenAiCompatibleEmbedder` works with any server that implements the OpenAI embeddings API: a hosted API, or a self-hosted server such as Hugging Face Text Embeddings Inference (TEI) or Infinity.
-- If you haven't run migrations yet, decide on the dimension first (step 1). It is fixed when the tables are created.
+- If you haven't run migrations yet, decide on the dimension first (step 1). The size of `rag_documents.embedding` is fixed when the table is created.
 
 ## Steps
 
 ### 1. Choose a model and its dimension
 
-`recommendForLanguage` returns a starting point for a language: a model, its dimension, its maximum input length and a `vectorMinScore`.
+`recommendForLanguage` returns a starting point for a language: a model, its dimension, its maximum input length, and the `vectorMinScore` and `keywordMinScore` to start with.
 
 ```ts
 import { recommendForLanguage } from "pg-hybrid-rag";
@@ -21,13 +21,14 @@ const rec = recommendForLanguage("de");
 // rec.dimensions      1024
 // rec.maxTokens       8192   (truncation ceiling, not a chunk size)
 // rec.vectorMinScore  0.4
+// rec.keywordMinScore 0.35   (0.6 for Thai)
 ```
 
-It returns the same model for every language, with the language-specific flags (`stemming`, `needsNormalization`, `isCjk`) set per language. `stemming` and `isCjk` match the exact code, as the database routes it (`en-GB` reports `stemming: "none"`); `needsNormalization` uses the base code. Treat the values as a starting point and validate them on your own queries.
+It returns the same model for every language, with the language-specific flags (`stemming`, `needsNormalization`, `isCjk`) set per language. `stemming` and `isCjk` match the exact code, as the database routes it (`en-GB` reports `stemming: "none"`); `needsNormalization` and `keywordMinScore` use the base code. Treat the values as a starting point and validate them on your own queries.
 
 Keep these constraints in mind:
 
-- **One dimension per database.** All tenants share the `rag_documents.embedding vector(N)` column. Models with different dimensions need separate databases.
+- **One dimension per table.** All tenants share the `rag_documents.embedding vector(N)` column. A model with a different dimension needs its own table: add a [store](/how-to/multiple-embedding-models), or use a separate database.
 - **pgvector indexes vectors up to 2,000 dimensions.** Migration 003 creates an IVFFlat index on the column, so a larger dimension (for example 3,072) fails there.
 - **Queries and documents must use the same model.** Vectors from different models aren't comparable.
 
@@ -141,7 +142,7 @@ See [Tune relevance](/how-to/tune-relevance) to calibrate it.
 | Failure | Retried | Error thrown |
 | --- | --- | --- |
 | HTTP 429 or 5xx | Yes | `EmbeddingApiError` (has `status`) |
-| Network error or timeout | Yes | The underlying `TypeError` or `AbortError` |
+| Network error or timeout | Yes | A `TypeError` or `AbortError` without the URL or key; see [HTTP adapter errors](/reference/errors#http-adapter-errors) |
 | Other HTTP 4xx (for example 400, 401, 413) | No | `EmbeddingApiError` |
 | HTTP 200 with a body that isn't `{ data: [{ embedding }] }`, the wrong number of embeddings, or bad `index` values | No | `EmbeddingResponseError` |
 
@@ -150,6 +151,8 @@ See [Tune relevance](/how-to/tune-relevance) to calibrate it.
 ## Change the embedding dimension
 
 Switching to a model with a different dimension means re-embedding every chunk.
+
+To keep the current table searchable while you do it, create a second store in the same database and switch to it with a saved config. See [Use several embedding models](/how-to/multiple-embedding-models). Without saved configs, you have two options:
 
 1. Create a new database with `ragMigrate(provider, { sqlDir, embeddingDimensions: N })` and re-index into it, then switch traffic. This avoids downtime.
 2. Or change the column in place, as the table owner. This deletes all indexed content:

@@ -34,6 +34,7 @@ import { findNearDuplicates } from "./nearDuplicates.js";
 import { stripTrailingPunctuation } from "./punctuation.js";
 import { restoreLegStats } from "./rerankPutBack.js";
 import { applyRRF } from "./rrf.js";
+import { copySearchDefaults, mergeSearchOptions } from "./searchDefaults.js";
 import { removeStopWords } from "./stopWords.js";
 import type {
   FilterLimits,
@@ -55,7 +56,7 @@ import type {
 } from "./types.js";
 import { searchByVector, similarTo } from "./vectorQueries.js";
 
-const DEFAULTS = {
+export const DEFAULTS = {
   topK: 5,
   vectorMinScore: 0.8,
   keywordMinScore: 0.35,
@@ -140,6 +141,12 @@ export interface RagPipelineConfig {
   queryTranslator?: QueryTranslator;
   /** Deadline in ms per `queryTranslator` call; on expiry the original query is used. Default 1500; `0` disables. */
   queryTranslationTimeoutMs?: number;
+  /**
+   * Options applied to every `search` / `searchWithDiagnostics` call; a call's own options win
+   * (see `mergeSearchOptions`). Copied at construction. The vector-only calls (`searchByVector`,
+   * `similarTo`, `findNearDuplicates`) do not use them.
+   */
+  searchDefaults?: Partial<RagSearchOptions>;
 }
 
 type ResolvedOptions = RagSearchOptions & Required<Pick<RagSearchOptions, keyof typeof DEFAULTS>>;
@@ -218,6 +225,7 @@ export class RagPipeline {
   private languageDetectionTimeoutMs: number;
   private queryTranslator?: QueryTranslator;
   private queryTranslationTimeoutMs: number;
+  private searchDefaults?: Partial<RagSearchOptions>;
 
   constructor(config: RagPipelineConfig) {
     this.tenantId = config.tenantId;
@@ -238,6 +246,7 @@ export class RagPipeline {
     this.languageDetectionTimeoutMs = config.languageDetectionTimeoutMs ?? 500;
     this.queryTranslator = config.queryTranslator;
     this.queryTranslationTimeoutMs = config.queryTranslationTimeoutMs ?? 1500;
+    this.searchDefaults = copySearchDefaults(config.searchDefaults);
     // An unset/NaN limit would make every comparison false and silently disable that limit.
     for (const [name, value] of Object.entries(config.filterLimits ?? {})) {
       if (!(Number.isInteger(value) && (value as number) > 0)) {
@@ -330,7 +339,7 @@ export class RagPipeline {
   ): Promise<{ results: RagResult[]; diagnostics: SearchDiagnostics }> {
     return this.tracer.startActiveSpan("rag-pipeline.search", async (span) => {
       try {
-        const opts = { ...DEFAULTS, ...options };
+        const opts = { ...DEFAULTS, ...mergeSearchOptions(this.searchDefaults, options) };
         span.setAttribute("tenantId", this.tenantId);
         span.setAttribute("topK", opts.topK);
         span.setAttribute("searchMode", `hybrid-${opts.fusion}-3way`);

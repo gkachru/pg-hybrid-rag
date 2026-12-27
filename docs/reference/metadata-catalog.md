@@ -47,8 +47,9 @@ new CachingMetadataCatalog(config: CachingMetadataCatalogConfig)
 | `txProvider` | `TransactionProvider` | required | Supplies the connection for loads, `register()` and `unregister()`. |
 | `ttlMs` | `number` | `300000` (5 minutes) | Age after which a cached catalog is stale. |
 | `topValuesPerKey` | `number` | `20` | Maximum most-common string values reported per key. |
+| `table` | `string` | `"rag_documents"` | Documents table that observed keys and top values are read from, for example a [store](/reference/stores) table. The registry (`rag_metadata_registry`) is shared by all stores. |
 
-The constructor does not validate its input.
+The constructor throws `Invalid SQL identifier: "<value>"` when `table` does not match `^[a-z_][a-z0-9_]{0,62}$`. It does not validate the other fields.
 
 ### describe()
 
@@ -71,7 +72,7 @@ Caching (stale-while-revalidate):
 
 A load runs three queries in order on one connection:
 
-1. **Observed keys:** one row per `(ns, key, type, format)` found in `rag_documents.attributes` for the tenant, with the number of distinct articles (`source_type, source_id` pairs). Rows with `attributes = '[]'` are skipped.
+1. **Observed keys:** one row per `(ns, key, type, format)` found in the `attributes` column of `table` for the tenant, with the number of distinct articles (`source_type, source_id` pairs). Rows with `attributes = '[]'` are skipped.
 2. **Top values:** for string-typed entries only, the `topValuesPerKey` most common values per `(ns, key)`, by distinct article count descending, then value.
 3. **Registry:** the tenant's rows in `rag_metadata_registry`.
 

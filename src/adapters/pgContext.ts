@@ -3,6 +3,8 @@ import type { SqlClient, TransactionProvider } from "../interfaces.js";
 /** Shared adapter state handed to the pg* modules by PostgresRagDatabase. */
 export interface PgContext {
   txProvider: TransactionProvider;
+  /** Documents table (already validated). Absent means the default. */
+  table?: string;
   manageTransaction: boolean;
   /** PostgresRagDatabase.runTuned, bound. */
   runTuned(

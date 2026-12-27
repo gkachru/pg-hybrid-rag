@@ -21,12 +21,21 @@ import { exportVectors as pgExportVectors } from "./pgExport.js";
 import { deleteOlderThan as pgDeleteOlderThan } from "./pgRetention.js";
 import { vectorSearch as pgVectorSearch } from "./pgVectorSearch.js";
 import { buildFilters, SCORE_TIE_BREAK, toRankedCandidate } from "./sqlHelpers.js";
+import {
+  assertIdentifier,
+  DEFAULT_INDEX_PREFIX,
+  DEFAULT_TABLE,
+  type StoreTable,
+} from "./tableName.js";
 import { buildHybridVectorLegSql } from "./vectorSql.js";
 
 const CJK_LANGUAGE_SET = new Set(CJK_LANGUAGES);
 
 /** Default number of IVFFlat lists to probe per vector search (postgres default is 1). */
 const DEFAULT_IVFFLAT_PROBES = 10;
+
+/** Chunks per INSERT: each binds 10 parameters and one statement takes at most 65535. */
+const INSERT_BATCH_SIZE = 6553;
 
 /**
  * Internal candidate-generation floor for the CJK bigram index probe (`content =% $2`).
@@ -51,6 +60,16 @@ export interface PostgresRagDatabaseOptions {
   cjk?: boolean;
   /** FTS strategy for the FTS leg. Default: new TsvectorFts(). Use new Bm25Fts() with migration 011. */
   fts?: FtsStrategy;
+  /**
+   * Documents table to read and write. Default: "rag_documents". Any other table needs an FTS
+   * strategy that sets `supportsCustomTable`.
+   */
+  table?: string;
+  /**
+   * Prefix of the table's index names (BM25 index routing). Required with a custom `table`;
+   * otherwise it must be left unset or be the default "idx_rag_".
+   */
+  indexPrefix?: string;
   /**
    * IVFFlat lists probed per vector search via `SET LOCAL ivfflat.probes`. Postgres defaults to 1
    * (scanning 1 of `lists` cells → poor recall); higher trades latency for recall. Default: 10.
@@ -123,7 +142,7 @@ interface KeywordLegSql {
  * pg_trgm keyword leg: asymmetric word-similarity, index-driven via the `<%` operator.
  * Threshold (keywordMinScore) is applied via the pg_trgm.word_similarity_threshold GUC.
  */
-function buildTrigramKeywordSql(params: HybridSearchParams): KeywordLegSql {
+function buildTrigramKeywordSql(params: HybridSearchParams, table: string): KeywordLegSql {
   const baseParams: unknown[] = [params.tenantId, params.query, params.candidateLimit];
   const f = buildFilters(params, 4);
   // attributes is cast to text only in the outer query, above the LIMIT, so the cast runs on at
@@ -133,7 +152,7 @@ function buildTrigramKeywordSql(params: HybridSearchParams): KeywordLegSql {
           FROM (
             SELECT id, content, source_type, source_id, chunk_index, metadata, attributes,
                    word_similarity($2, content_normalized) as score
-            FROM rag_documents
+            FROM ${table}
             WHERE tenant_id = $1
               AND $2 <% content_normalized
               ${f.clause}
@@ -164,7 +183,7 @@ function buildTrigramKeywordSql(params: HybridSearchParams): KeywordLegSql {
  * a cross-word substring (价格 inside 评价格外) still matches — inherent to any non-segmenting
  * matcher — and a space-separated multi-token query OR-matches its tokens (rare in CJK).
  */
-function buildBigmCoverageKeywordSql(params: HybridSearchParams): KeywordLegSql {
+function buildBigmCoverageKeywordSql(params: HybridSearchParams, table: string): KeywordLegSql {
   // $1 tenant, $2 query, $3 candidateLimit, $4 coverage threshold (keywordMinScore); filters from $5.
   const baseParams: unknown[] = [
     params.tenantId,
@@ -185,7 +204,7 @@ function buildBigmCoverageKeywordSql(params: HybridSearchParams): KeywordLegSql 
                                        INTERSECT
                                        SELECT unnest(show_bigm(content))))::float
                        / NULLIF(cardinality(q.qb), 0) AS score
-              FROM rag_documents, q
+              FROM ${table}, q
               WHERE tenant_id = $1
                 AND content =% $2
                 ${f.clause}
@@ -216,6 +235,9 @@ export class PostgresRagDatabase implements RagDatabase {
   private txProvider: TransactionProvider;
   private cjk: boolean;
   private fts: FtsStrategy;
+  private table: string;
+  /** Set only for a non-default table. */
+  private store?: StoreTable;
   private ivfflatProbes: number;
   private ivfflatIterativeScan: IvfflatIterativeScan;
   private ivfflatMaxProbes?: number;
@@ -229,6 +251,23 @@ export class PostgresRagDatabase implements RagDatabase {
     this.txProvider = txProvider;
     this.cjk = options?.cjk ?? false;
     this.fts = options?.fts ?? new TsvectorFts();
+    this.table = assertIdentifier(options?.table ?? DEFAULT_TABLE);
+    const indexPrefix = assertIdentifier(options?.indexPrefix ?? DEFAULT_INDEX_PREFIX);
+    if (this.table === DEFAULT_TABLE && indexPrefix !== DEFAULT_INDEX_PREFIX) {
+      throw new Error(`indexPrefix "${indexPrefix}" needs a custom table (set the table option)`);
+    }
+    if (this.table !== DEFAULT_TABLE) {
+      if (options?.indexPrefix === undefined) {
+        throw new Error(`indexPrefix is required with the table "${this.table}"`);
+      }
+      if (this.fts.supportsCustomTable !== true) {
+        throw new Error(
+          `The configured FTS strategy does not support the table "${this.table}" ` +
+            "(set supportsCustomTable = true once it applies FtsContext.store).",
+        );
+      }
+      this.store = { table: this.table, indexPrefix };
+    }
     this.ivfflatProbes = options?.ivfflatProbes ?? DEFAULT_IVFFLAT_PROBES;
     if (!(Number.isInteger(this.ivfflatProbes) && this.ivfflatProbes > 0)) {
       throw new Error(`ivfflatProbes must be a positive integer (got ${this.ivfflatProbes})`);
@@ -260,6 +299,7 @@ export class PostgresRagDatabase implements RagDatabase {
     };
     this.pgContext = {
       txProvider: this.txProvider,
+      table: this.table,
       manageTransaction: this.manageTransaction,
       runTuned: (client, gucs, sql, params) => this.runTuned(client, gucs, sql, params),
       vectorGucs: () => this.vectorGucs(),
@@ -339,7 +379,11 @@ export class PostgresRagDatabase implements RagDatabase {
             // more than the IVFFlat default of 1 cell for usable recall: SET LOCAL can't take a bind
             // param, so GUCs go through set_config(..., is_local => true) in runTuned. No-op for the
             // migration-010 vchordrq index, which ignores ivfflat.* GUCs.
-            const leg = this.delegates.buildHybridVectorLegSql(params, this.pgContext.iterative);
+            const leg = this.delegates.buildHybridVectorLegSql(
+              params,
+              this.pgContext.iterative,
+              this.table,
+            );
             const rows = await this.runTuned(client, this.vectorGucs(), leg.sql, leg.params);
             return rows.map(toRankedCandidate);
           }),
@@ -349,8 +393,8 @@ export class PostgresRagDatabase implements RagDatabase {
         ? none
         : this.txProvider.withConnection(async (client) => {
             const leg = useBigm
-              ? buildBigmCoverageKeywordSql(params)
-              : buildTrigramKeywordSql(params);
+              ? buildBigmCoverageKeywordSql(params, this.table)
+              : buildTrigramKeywordSql(params, this.table);
             const rows = await this.runTuned(client, leg.gucs, leg.sql, leg.params);
             return rows.map(toRankedCandidate);
           }),
@@ -369,6 +413,7 @@ export class PostgresRagDatabase implements RagDatabase {
               sourceIds: params.sourceIds,
               languages: params.languages,
               attributeFilter: params.attributeFilter,
+              ...(this.store && { store: this.store }),
             }),
           ),
     ]);
@@ -442,8 +487,8 @@ export class PostgresRagDatabase implements RagDatabase {
   /**
    * Build the batch INSERT statement + flattened params for one chunk array. Shared by
    * insertChunks and replaceSource so the placeholder/offset math and the $N::vector cast live
-   * in exactly one place. Callers must guard `chunks.length > 0` (an empty array would emit
-   * `VALUES ` with no rows). The embedding is serialized to a pgvector literal (`[a,b,c]`).
+   * in exactly one place. Call it through insertBatches: an empty array would emit `VALUES `
+   * with no rows, and more than INSERT_BATCH_SIZE chunks exceed the parameter limit. The embedding is serialized to a pgvector literal (`[a,b,c]`).
    */
   private buildInsert(
     tenantId: string,
@@ -483,10 +528,22 @@ export class PostgresRagDatabase implements RagDatabase {
     }
 
     return {
-      sql: `INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes)
+      sql: `INSERT INTO ${this.table} (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes)
          VALUES ${valueClauses.join(", ")}`,
       params,
     };
+  }
+
+  /** One INSERT per INSERT_BATCH_SIZE chunks; the caller makes several of them atomic. */
+  private async insertBatches(
+    client: SqlClient,
+    tenantId: string,
+    chunks: Parameters<RagDatabase["insertChunks"]>[1],
+  ): Promise<void> {
+    for (let i = 0; i < chunks.length; i += INSERT_BATCH_SIZE) {
+      const { sql, params } = this.buildInsert(tenantId, chunks.slice(i, i + INSERT_BATCH_SIZE));
+      await client.query(sql, params);
+    }
   }
 
   async insertChunks(
@@ -507,8 +564,11 @@ export class PostgresRagDatabase implements RagDatabase {
     this.checkChunkEmbeddings(chunks);
 
     return this.txProvider.withConnection(async (client) => {
-      const { sql, params } = this.buildInsert(tenantId, chunks);
-      await client.query(sql, params);
+      // A single statement is atomic by itself; only several need a transaction of our own.
+      const ownTransaction = this.manageTransaction && chunks.length > INSERT_BATCH_SIZE;
+      await withTransaction(client, ownTransaction, () =>
+        this.insertBatches(client, tenantId, chunks),
+      );
     });
   }
 
@@ -546,15 +606,10 @@ export class PostgresRagDatabase implements RagDatabase {
     return this.txProvider.withConnection(async (client) => {
       const runReplace = async () => {
         await client.query(
-          `DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`,
+          `DELETE FROM ${this.table} WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`,
           [tenantId, sourceType, sourceId],
         );
-        // Guard against a delete-only call (empty chunks would emit `VALUES ` with no rows). In
-        // practice RagIndexer.index returns early on empty chunks, so this is always >= 1 there.
-        if (chunks.length > 0) {
-          const { sql, params } = this.buildInsert(tenantId, chunks);
-          await client.query(sql, params);
-        }
+        await this.insertBatches(client, tenantId, chunks);
       };
 
       // Ambient-transaction mode: run inside the consumer's open transaction, no control of our own.
@@ -585,7 +640,7 @@ export class PostgresRagDatabase implements RagDatabase {
   async deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<void> {
     return this.txProvider.withConnection(async (client) => {
       await client.query(
-        `DELETE FROM rag_documents WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`,
+        `DELETE FROM ${this.table} WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3`,
         [tenantId, sourceType, sourceId],
       );
     });

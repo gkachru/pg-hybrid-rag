@@ -4,7 +4,10 @@ import type { DeleteOlderThanParams } from "../types.js";
 import { type PgContext, withTransaction } from "./pgContext.js";
 import { buildDeleteBatchSql } from "./retentionSql.js";
 
-type DeleteBuilder = (p: DeleteOlderThanParams) => { sql: string; params: unknown[] };
+type DeleteBuilder = (
+  p: DeleteOlderThanParams,
+  table?: string,
+) => { sql: string; params: unknown[] };
 
 /** Run one batch statement; returns the number of rows it deleted (`RETURNING id` row count). */
 async function runBatch(ctx: PgContext, sql: string, params: unknown[]): Promise<number> {
@@ -32,7 +35,7 @@ export async function deleteOlderThan(
   if (!(Number.isInteger(p.batchSize) && p.batchSize >= 1)) {
     throw new Error(`batchSize must be a positive integer (got ${p.batchSize})`);
   }
-  const { sql, params } = buildSql(p);
+  const { sql, params } = buildSql(p, ctx.table);
   let total = 0;
   for (;;) {
     let n: number;

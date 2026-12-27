@@ -25,6 +25,8 @@ const howTo = [
       { text: "Connect your database driver", link: "/how-to/connect-database-driver" },
       { text: "Configure embeddings", link: "/how-to/configure-embeddings" },
       { text: "Isolate tenants with RLS", link: "/how-to/multi-tenancy-rls" },
+      { text: "Save pipeline configs", link: "/how-to/saved-pipelines" },
+      { text: "Use multiple embedding models", link: "/how-to/multiple-embedding-models" },
     ],
   },
   {
@@ -73,6 +75,14 @@ const reference = [
       { text: "OpenAiCompatibleEmbedder", link: "/reference/embedder" },
       { text: "Stop word and synonym loaders", link: "/reference/loaders" },
       { text: "Metadata catalog and filter model", link: "/reference/metadata-catalog" },
+    ],
+  },
+  {
+    text: "Saved pipelines",
+    items: [
+      { text: "Pipeline configs", link: "/reference/pipeline-configs" },
+      { text: "Stores", link: "/reference/stores" },
+      { text: "Rerankers", link: "/reference/rerankers" },
     ],
   },
   {
@@ -130,7 +140,7 @@ export default defineConfig({
       { text: "Reference", link: "/reference/", activeMatch: "/reference/" },
       { text: "Explanation", link: "/explanation/", activeMatch: "/explanation/" },
       {
-        text: "v0.7.5",
+        text: "v0.8.0",
         items: [
           {
             text: "Changelog",

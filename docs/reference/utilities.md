@@ -119,7 +119,7 @@ The options affect Arabic only.
 function recommendForLanguage(language: string): LanguageRecommendation;
 ```
 
-Returns an advisory starting configuration for a language. It is a pure lookup and never throws; unknown or empty codes get the multilingual defaults with `stemming: "none"`. `stemming` and `isCjk` match the exact code, the same way `rag_fts_config()`, the BM25 language groups and `PostgresRagDatabase` route it; `needsNormalization` uses the base code, as `normalizeForLanguage` does (`"ar-MA"` is treated as `"ar"`). Validate the numeric values on your own corpus.
+Returns an advisory starting configuration for a language. It is a pure lookup and never throws; unknown or empty codes get the multilingual defaults with `stemming: "none"`. `stemming` and `isCjk` match the exact code, the same way `rag_fts_config()`, the BM25 language groups and `PostgresRagDatabase` route it; `needsNormalization` and `keywordMinScore` use the base code, as `normalizeForLanguage` does (`"ar-MA"` is treated as `"ar"`). Validate the numeric values on your own corpus.
 
 `LanguageRecommendation` fields:
 
@@ -129,6 +129,7 @@ Returns an advisory starting configuration for a language. It is a pure lookup a
 | `dimensions` | `number` | `1024`. Use as `ragMigrate({ embeddingDimensions })`. |
 | `maxTokens` | `number` | `8192`. The embedder's input ceiling; longer input is truncated. It is not a target chunk size: keep `Chunker` `tokenLimit` well below it. |
 | `vectorMinScore` | `number` | `0.4`. A starting point for `RagSearchOptions.vectorMinScore` with this embedder. |
+| `keywordMinScore` | `number` | `0.6` for base code `th`, else `0.35` (the search default). A starting point for `RagSearchOptions.keywordMinScore`; see [the measurements](/how-to/tune-relevance#set-keywordminscore-for-your-language). |
 | `stemming` | `string` | Postgres text search configuration (`"english"`, `"spanish"`, `"french"`, `"german"`, `"italian"`, `"portuguese"`, `"romanian"`, `"arabic"`), or `"none"` (the `simple` configuration). Exact code match: an unlisted regional code such as `"pt-BR"`, `"en-GB"` or `"ar-MA"` reports `"none"`, because `rag_fts_config()` stems it with `simple`. |
 | `needsNormalization` | `boolean` | `true` for base codes `ar` and `th`, where `normalizeForLanguage` does more than NFC. |
 | `isCjk` | `boolean` | `true` for the codes `PostgresRagDatabase` routes to pg_bigm: `zh`, `zh-CN`, `ja`, `ja-JP`, `ko`, `ko-KR` (exact match). `"zh-TW"` reports `false`. |
@@ -140,7 +141,7 @@ import { recommendForLanguage } from "pg-hybrid-rag";
 
 const rec = recommendForLanguage("de-DE");
 // { embedder: "BAAI/bge-m3", dimensions: 1024, maxTokens: 8192, vectorMinScore: 0.4,
-//   stemming: "german", needsNormalization: false, isCjk: false }
+//   keywordMinScore: 0.35, stemming: "german", needsNormalization: false, isCjk: false }
 ```
 
 ### EldLanguageDetector

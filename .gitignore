@@ -11,3 +11,12 @@ examples/benchmark-thai/results/
 docs/.vitepress/cache
 docs/.vitepress/dist
 docs/.vitepress/.sample-check*
+
+# superlite: dependency, build and cache folders
+.superlite/
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+coverage/
+*.tsbuildinfo

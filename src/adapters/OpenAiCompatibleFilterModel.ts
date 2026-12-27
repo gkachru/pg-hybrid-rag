@@ -2,6 +2,9 @@ import type { FilterModelContext, FilterModelProvider } from "../interfaces.js";
 import { renderCatalogBriefing } from "../metadata/briefing.js";
 import { FILTER_GENERATION_SCHEMA } from "../metadata/filterSchema.js";
 import type { MetadataCatalog } from "../types.js";
+import { defineHidden, post, withRetry, withTimeout } from "./httpClient.js";
+
+const ERROR_BODY_LIMIT = 4096;
 
 export interface OpenAiCompatibleFilterModelConfig {
   baseUrl: string;
@@ -71,17 +74,17 @@ function isRetryableError(err: unknown): boolean {
   return name === "AbortError" || name === "TypeError";
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** Fetch-based filter model for OpenAI-compatible chat completion APIs with strict JSON schema output. */
 export class OpenAiCompatibleFilterModel implements FilterModelProvider {
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
 
-  constructor(private readonly config: OpenAiCompatibleFilterModelConfig) {
+  /** Hidden from util.inspect and JSON.stringify: it holds the apiKey. */
+  private declare readonly config: OpenAiCompatibleFilterModelConfig;
+
+  constructor(config: OpenAiCompatibleFilterModelConfig) {
+    defineHidden(this, "config", config);
     this.timeoutMs = config.timeoutMs ?? 10_000;
     this.maxRetries = config.maxRetries ?? 1;
     this.retryBaseDelayMs = config.retryBaseDelayMs ?? 250;
@@ -112,43 +115,36 @@ export class OpenAiCompatibleFilterModel implements FilterModelProvider {
         { role: "user", content: query },
       ],
     });
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await this.request(body, ctx.signal);
-      } catch (err) {
-        if (ctx.signal?.aborted) throw err;
-        if (attempt >= this.maxRetries || !isRetryableError(err)) throw err;
-        await delay(this.retryBaseDelayMs * 2 ** attempt);
-        // The caller may abort during the backoff; don't start another request after that.
-        if (ctx.signal?.aborted) throw err;
-      }
-    }
+    return withRetry(
+      {
+        maxRetries: this.maxRetries,
+        baseDelayMs: this.retryBaseDelayMs,
+        retryable: isRetryableError,
+        signal: ctx.signal,
+      },
+      () => this.request(body, ctx.signal),
+    );
   }
 
   private async request(body: string, callerSignal?: AbortSignal): Promise<unknown> {
-    const controller = new AbortController();
-    const onCallerAbort = () => controller.abort();
-    if (callerSignal?.aborted) controller.abort();
-    else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
-    const timer =
-      this.timeoutMs > 0 ? setTimeout(() => controller.abort(), this.timeoutMs) : undefined;
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (this.config.apiKey) headers.Authorization = `Bearer ${this.config.apiKey}`;
-      const res = await fetch(`${this.config.baseUrl}/chat/completions`, {
-        method: "POST",
+    const { baseUrl, apiKey } = this.config;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const payload = await withTimeout(this.timeoutMs, callerSignal, (signal) =>
+      post({
+        label: "Filter model",
+        url: `${baseUrl}/chat/completions`,
         headers,
         body,
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new FilterModelApiError(res.status, await res.text().catch(() => ""));
-      }
-      return this.parse(await res.json());
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      callerSignal?.removeEventListener("abort", onCallerAbort);
-    }
+        apiKey,
+        signal,
+        callerSignal,
+        errorBodyLimit: ERROR_BODY_LIMIT,
+        apiError: (status, text) => new FilterModelApiError(status, text),
+        read: (res) => res.json() as Promise<unknown>,
+      }),
+    );
+    return this.parse(payload);
   }
 
   private parse(payload: unknown): unknown {

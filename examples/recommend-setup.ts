@@ -3,7 +3,7 @@
  *
  * Demonstrates:
  * - Looking up the calibrated starting points for a language (embedder, dimensions,
- *   vectorMinScore) plus the structural flags (stemming, normalization, CJK)
+ *   vectorMinScore, keywordMinScore) plus the structural flags (stemming, normalization, CJK)
  * - How each field maps onto migration- / construction- / query-time wiring
  *
  * Pure + dependency-free — no database or embedding API needed. Run it directly:
@@ -23,7 +23,7 @@ function describe(lang: string, rec: LanguageRecommendation): string {
     rec.needsNormalization ? "normalize" : "no-normalize",
     rec.isCjk ? "cjk(pg_bigm)" : "non-cjk",
   ].join(", ");
-  return `${lang.padEnd(4)} → ${rec.embedder} (${rec.dimensions}d, ≤${rec.maxTokens}tok), vectorMinScore=${rec.vectorMinScore} | ${flags}`;
+  return `${lang.padEnd(4)} → ${rec.embedder} (${rec.dimensions}d, ≤${rec.maxTokens}tok), vectorMinScore=${rec.vectorMinScore}, keywordMinScore=${rec.keywordMinScore} | ${flags}`;
 }
 
 for (const lang of LANGUAGES) {
@@ -46,9 +46,11 @@ for (const lang of LANGUAGES) {
 // const pipeline = new RagPipeline({ tenantId, db, embedder, normalizer });
 //
 // // query-time: use the model-calibrated floor (the 0.8 default is e5-tuned, too high for bge-m3)
-// await pipeline.search(query, { language: "ar", vectorMinScore: rec.vectorMinScore });
+// await pipeline.search(query, { language: "ar", vectorMinScore: rec.vectorMinScore,
+//   keywordMinScore: rec.keywordMinScore });
 //
-// NOTE: `dimensions` is a per-DATABASE choice — every tenant in one database shares the single
-// rag_documents.embedding vector(N) column, so mixing a 384-dim and a 1024-dim model requires
-// separate databases. See README → "Recommended setup per language".
-console.log("\nSee README → 'Recommended setup per language' for how each field maps to wiring.");
+// NOTE: `dimensions` is fixed per documents TABLE: all tenants sharing rag_documents share one
+// vector(N) column. A model with other dimensions gets its own table through a store
+// (`StoreManager`; see docs/how-to/multiple-embedding-models.md and examples/create-store.ts).
+// More: docs/how-to/configure-embeddings.md and docs/how-to/tune-relevance.md.
+console.log("\nSee docs/how-to/configure-embeddings.md and docs/how-to/tune-relevance.md.");

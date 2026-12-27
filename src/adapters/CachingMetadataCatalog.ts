@@ -7,6 +7,7 @@ import type {
   MetadataCatalog,
   RegisteredKeyInput,
 } from "../types.js";
+import { assertIdentifier, DEFAULT_TABLE } from "./tableName.js";
 
 const DEFAULT_TTL_MS = 300_000;
 const DEFAULT_TOP_VALUES = 20;
@@ -17,6 +18,8 @@ export interface CachingMetadataCatalogConfig {
   ttlMs?: number;
   /** Max most-common string values reported per key. Default 20. */
   topValuesPerKey?: number;
+  /** Documents table to read observed keys from. Default "rag_documents". */
+  table?: string;
 }
 
 interface ObservedRow {
@@ -48,23 +51,25 @@ interface RegistryRow {
 // Attributes are duplicated on every chunk, so first collapse to distinct (article, attributes)
 // rows (untagged '[]' rows skipped) and only then expand. Exact: chunks of one article carrying
 // different attributes stay as separate rows, and the outer count(DISTINCT article) is unchanged.
-const ARTICLE_ATTRS_SQL = `(SELECT DISTINCT source_type, source_id, attributes
-  FROM rag_documents
+const articleAttrsSql = (table: string) => `(SELECT DISTINCT source_type, source_id, attributes
+  FROM ${table}
   WHERE tenant_id = $1 AND attributes <> '[]'::jsonb) d`;
 
-const OBSERVED_SQL = `SELECT e->>'ns' AS ns, e->>'k' AS k, e->>'t' AS t, e->>'f' AS f,
+const observedSql = (
+  table: string,
+) => `SELECT e->>'ns' AS ns, e->>'k' AS k, e->>'t' AS t, e->>'f' AS f,
        count(DISTINCT (d.source_type, d.source_id)) AS article_count
-FROM ${ARTICLE_ATTRS_SQL}, jsonb_array_elements(d.attributes) e
+FROM ${articleAttrsSql(table)}, jsonb_array_elements(d.attributes) e
 GROUP BY e->>'ns', e->>'k', e->>'t', e->>'f'`;
 
-const TOP_VALUES_SQL = `SELECT ns, k, v, article_count FROM (
+const topValuesSql = (table: string) => `SELECT ns, k, v, article_count FROM (
   SELECT e->>'ns' AS ns, e->>'k' AS k, e->>'v' AS v,
          count(DISTINCT (d.source_type, d.source_id)) AS article_count,
          row_number() OVER (
            PARTITION BY e->>'ns', e->>'k'
            ORDER BY count(DISTINCT (d.source_type, d.source_id)) DESC, e->>'v'
          ) AS rn
-  FROM ${ARTICLE_ATTRS_SQL}, jsonb_array_elements(d.attributes) e
+  FROM ${articleAttrsSql(table)}, jsonb_array_elements(d.attributes) e
   WHERE e->>'t' = 'string'
   GROUP BY e->>'ns', e->>'k', e->>'v'
 ) ranked
@@ -178,11 +183,16 @@ export class CachingMetadataCatalog implements MetadataCatalogProvider {
   private txProvider: TransactionProvider;
   private ttlMs: number;
   private topValuesPerKey: number;
+  private observedSql: string;
+  private topValuesSql: string;
 
   constructor(config: CachingMetadataCatalogConfig) {
     this.txProvider = config.txProvider;
     this.ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
     this.topValuesPerKey = config.topValuesPerKey ?? DEFAULT_TOP_VALUES;
+    const table = assertIdentifier(config.table ?? DEFAULT_TABLE);
+    this.observedSql = observedSql(table);
+    this.topValuesSql = topValuesSql(table);
   }
 
   async describe(tenantId: string): Promise<MetadataCatalog> {
@@ -245,8 +255,8 @@ export class CachingMetadataCatalog implements MetadataCatalogProvider {
   }
 
   private async load(client: SqlClient, tenantId: string): Promise<MetadataCatalog> {
-    const observedRows = await client.query<ObservedRow>(OBSERVED_SQL, [tenantId]);
-    const valueRows = await client.query<ValueRow>(TOP_VALUES_SQL, [
+    const observedRows = await client.query<ObservedRow>(this.observedSql, [tenantId]);
+    const valueRows = await client.query<ValueRow>(this.topValuesSql, [
       tenantId,
       this.topValuesPerKey,
     ]);

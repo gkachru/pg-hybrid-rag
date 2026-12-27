@@ -81,22 +81,23 @@ await indexer.index("product", productId, chunks, "en"); // productId: a UUID st
 | Area | What it does | Docs |
 |---|---|---|
 | Hybrid search | Vector, trigram and full-text legs, fused with RRF or linear fusion; per-leg weights and score floors | [RagPipeline](https://gkachru.github.io/pg-hybrid-rag/reference/rag-pipeline), [Tune relevance](https://gkachru.github.io/pg-hybrid-rag/how-to/tune-relevance) |
-| Reranking | Optional cross-encoder reranking through a `RerankerProvider`, with relative and absolute score cutoffs | [Rerank results](https://gkachru.github.io/pg-hybrid-rag/how-to/rerank) |
+| Reranking | Optional cross-encoder reranking, with clients for Cohere-style services, Hugging Face TEI and llama.cpp or your own `RerankerProvider`, and relative and absolute score cutoffs | [Rerank results](https://gkachru.github.io/pg-hybrid-rag/how-to/rerank) |
 | Chunking and indexing | Paragraph/sentence chunker with a token-limit mode; upsert-style indexing; a `ChunkingProvider` interface for other chunkers | [Index documents](https://gkachru.github.io/pg-hybrid-rag/how-to/index-documents), [Chunker](https://gkachru.github.io/pg-hybrid-rag/reference/chunker) |
 | Metadata filters | Typed, namespaced attributes and an `and`/`or`/`not` filter grammar applied in every leg; fails closed on adapters that can't apply it | [Filter by metadata](https://gkachru.github.io/pg-hybrid-rag/how-to/filter-by-metadata) |
 | Auto-filter | Optional filter model that derives a filter from the query, validated against the tenant's metadata catalog | [Generate filters from the query](https://gkachru.github.io/pg-hybrid-rag/how-to/auto-filter) |
 | Language fallback | Searches the query's language first, then an ordered list of fallback languages, with pluggable language detection and query translation | [Fall back to other languages](https://gkachru.github.io/pg-hybrid-rag/how-to/multilingual-search#fall-back-to-other-languages) |
 | Vector queries | `searchByVector`, `similarTo` and `findNearDuplicates` over stored embeddings | [RagPipeline](https://gkachru.github.io/pg-hybrid-rag/reference/rag-pipeline) |
 | Export and retention | Keyset-paginated embedding export (`RagExporter`) and batched deletion of old rows (`deleteOlderThan`) | [Export vectors](https://gkachru.github.io/pg-hybrid-rag/how-to/export-vectors), [Retention](https://gkachru.github.io/pg-hybrid-rag/how-to/retention) |
-| Multi-tenancy | `tenant_id` on every table, with optional forced row-level security | [Isolate tenants with RLS](https://gkachru.github.io/pg-hybrid-rag/how-to/multi-tenancy-rls) |
+| Multi-tenancy | `tenant_id` on every table that holds tenant data, with optional forced row-level security | [Isolate tenants with RLS](https://gkachru.github.io/pg-hybrid-rag/how-to/multi-tenancy-rls) |
 | Optional extensions | VectorChord (`vchordrq`), pg_textsearch BM25 and pg_bigm, each gated by a `ragMigrate` flag | [BM25](https://gkachru.github.io/pg-hybrid-rag/how-to/bm25), [Vector index](https://gkachru.github.io/pg-hybrid-rag/how-to/tune-vector-index), [CJK and Thai](https://gkachru.github.io/pg-hybrid-rag/how-to/cjk-and-segmentation) |
+| Stored pipelines | Optional versioned index and search configs saved in Postgres, and one table per embedding model | [Saved pipelines](https://gkachru.github.io/pg-hybrid-rag/how-to/saved-pipelines), [Multiple embedding models](https://gkachru.github.io/pg-hybrid-rag/how-to/multiple-embedding-models) |
 | Migrations | `ragMigrate` applies the bundled SQL migrations, atomically per file when given a `TransactionProvider` | [Migrations](https://gkachru.github.io/pg-hybrid-rag/reference/migrations) |
 
 ## Language support
 
 The `language` option is required on every search. Postgres stems English, Spanish, French, German, Italian, Portuguese, Romanian and Arabic natively. Other languages, including Hindi, Malay, Sinhalese and Thai, use the `simple` configuration, and the vector and trigram legs carry recall for them. Chinese, Japanese and Korean use pg_bigm for keyword search when `cjk: true` is set.
 
-Language codes match exactly: an unlisted regional code such as `pt-BR` falls back to `simple`. `recommendForLanguage(code)` returns calibrated starting points (embedder, dimensions, `vectorMinScore`, normalization and CJK flags) for a language.
+Language codes match exactly: an unlisted regional code such as `pt-BR` falls back to `simple`. `recommendForLanguage(code)` returns calibrated starting points (embedder, dimensions, `vectorMinScore`, `keywordMinScore`, normalization and CJK flags) for a language.
 
 See the [language support reference](https://gkachru.github.io/pg-hybrid-rag/reference/languages) for the full code table, and [Search multilingual content](https://gkachru.github.io/pg-hybrid-rag/how-to/multilingual-search) for setup.
 
@@ -117,6 +118,7 @@ The [`examples/`](examples/) directory contains reference implementations:
 |------|-------------|
 | [`playground.ts`](examples/playground.ts) | Full pipeline run against live infrastructure (creates and drops an isolated database) |
 | [`recommend-setup.ts`](examples/recommend-setup.ts) | `recommendForLanguage` demo; no database or embedding API needed |
+| [`create-store.ts`](examples/create-store.ts) | Creates and finalizes a store for another embedding model, configured by environment variables |
 | [`nestjs-rag-module.ts`](examples/nestjs-rag-module.ts) | NestJS module wiring with Prisma and a Pino logger |
 | [`nestjs-search.ts`](examples/nestjs-search.ts) | NestJS search service with multi-language support |
 | [`nestjs-migrations.ts`](examples/nestjs-migrations.ts) | Running migrations on NestJS startup |
@@ -129,7 +131,7 @@ The [`examples/`](examples/) directory contains reference implementations:
 - No job queue: use your own (pg-boss, BullMQ, etc.)
 - No text builders: domain-specific text generation stays in consumer apps
 - No CRUD routes: admin APIs for stop words and synonyms are consumer concerns
-- No config loading: tenant settings and feature flags are consumer concerns
+- No app config loading: tenant settings and feature flags are consumer concerns (stored pipeline configs cover index and search settings only)
 - No NLP dependencies: stemming is delegated to Postgres
 
 ---

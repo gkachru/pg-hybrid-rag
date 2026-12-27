@@ -6,7 +6,7 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 
 - **Extensions.** pgvector 0.8.7 or later (0.8.6 and earlier have an IVFFlat build overflow, [pgvector#1036](https://github.com/pgvector/pgvector/issues/1036)) and pg_trgm are installed. Optional extensions you use (VectorChord, pg_textsearch, pg_bigm) are installed, and those that need it are in `shared_preload_libraries`. See [Prepare PostgreSQL](/how-to/prepare-postgres).
 - **Migrations.** `ragMigrate` runs at deploy time with a `TransactionProvider`, so each migration file applies atomically. The `rls`, `cjk`, `vectorchord` and `bm25` flags match the features you use. See [Run migrations](/how-to/run-migrations).
-- **Embedding dimension.** `embeddingDimensions` on the first migration matches your embedding model. It only applies to a fresh install; changing it later needs a manual `ALTER` and a full re-embed. See [Configure embeddings](/how-to/configure-embeddings).
+- **Embedding dimension.** `embeddingDimensions` on the first migration matches your embedding model. It only applies to a fresh install. To move to a model with another dimension later, add a [store](/how-to/multiple-embedding-models), or [change the column](/how-to/configure-embeddings#change-the-embedding-dimension); both need every document embedded again.
 - **Vector index.** The IVFFlat index was rebuilt after the initial data load, and `ivfflatProbes` was chosen for your `lists`. See [Tune the vector index](/how-to/tune-vector-index).
 - **Backups** are out of scope for the library. Cover the RAG tables with your normal Postgres backup and restore process.
 
@@ -20,9 +20,9 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 
 - **Query language.** Every search passes `language` (or a single-entry `languages`). See [Search across languages](/how-to/multilingual-search).
 - **`vectorMinScore`.** Calibrated for your embedding model. The `0.8` default suits e5-family models and can silently drop the vector leg for others. See [Tune relevance](/how-to/tune-relevance#calibrate-vectorminscore-for-your-embedder).
+- **`keywordMinScore`.** Set for your language; Thai needs a higher value than the default. If a tenant has tens of thousands of chunks, measure the keyword leg's latency too, because it grows with the tenant. See [Tune relevance](/how-to/tune-relevance#set-keywordminscore-for-your-language).
 - **Evaluation set.** A labeled query set exists, and you have a baseline to compare against after changes. See [Tune relevance](/how-to/tune-relevance#measure-recall-k-and-mrr).
-- **Reranking.** If you rerank, the provider has a timeout, so a slow service falls back to the fused results instead of holding the search open. See [Rerank results](/how-to/rerank#handle-reranker-failures).
-
+- **Reranking.** If you rerank, you tested it with as many candidates as you use in production, and saw no "Reranker failed" warning. A request over the server's limits fails, and the search quietly returns the fused results. See [Match TEI's batch limit](/how-to/rerank#match-tei-s-batch-limit) and [Use a llama.cpp server](/how-to/rerank#use-a-llama-cpp-server).
 - **Language fallback.** If you use `fallbackLanguages`, `minMatch` and `fallbackMinMatch` were calibrated on your own content, including questions it can't answer. See [Set the thresholds](/how-to/multilingual-search#set-the-thresholds).
 - **Full questions.** If users ask full questions, you know that the default full-text leg rarely matches them, and you have compared it with BM25. See [When to use BM25](/how-to/bm25#when-to-use-it).
 
@@ -33,13 +33,24 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 - **Legacy rows** indexed before attributes existed were re-indexed if they must be filterable.
 - **Auto-filter.** `filterTimeoutMs` and the filter model's `timeoutMs` and retries fit together, and you watch `generatedFilterStatus`. See [Generate filters from the query](/how-to/auto-filter#fit-the-timeouts-together).
 
+## Saved pipelines and stores
+
+Skip this section if you build pipelines in code.
+
+- **One registry.** Every process that saves or loads configs, or manages stores, imports the same registry module. See [Save pipeline configs](/how-to/saved-pipelines#_1-share-one-registry).
+- **Connections.** URLs and API keys stay in code or a secret store. A lookup function accepts only known names.
+- **Roles.** A setup role creates and finalizes stores; the application role can't create tables. See [Use several embedding models](/how-to/multiple-embedding-models#why-the-application-role-shouldn-t-create-tables).
+- **Writes.** Indexing and deleting use `load(..., { fresh: true })`, so they never go to the previous store after an activation.
+- **Rollback.** You have activated an earlier version once, as a test. It takes up to 30 seconds (`cacheTtlMs`) to reach other processes.
+
 ## Timeouts and failures
 
 - **Embedder.** `OpenAiCompatibleEmbedder` defaults to a 30-second timeout and 2 retries. Lower the timeout for the search path if needed. See [Configure embeddings](/how-to/configure-embeddings).
 - **Filter model.** 10-second request timeout and 1 retry by default, bounded by the pipeline's 3-second `filterTimeoutMs`.
 - **Language detector.** Bounded by `languageDetectionTimeoutMs` (500 ms by default). It runs before the first search, so a slow detector delays every `language: "auto"` query.
 - **Query translator.** Bounded by `queryTranslationTimeoutMs` (1.5 seconds by default) per fallback language, one after another, so a search that reaches a second fallback can wait 3 seconds for translations. Set it from your model's measured latency: translations that miss the deadline are skipped, with only a logged warning. See [Translate the query](/how-to/multilingual-search#translate-the-query).
-- **Reranker and segmenter.** The library sets no timeout on your providers; set one in each.
+- **Reranker.** The included rerankers time out after 5 seconds per request by default (`timeoutMs`), and the search falls back to the fused results. Choose a limit your users can wait for.
+- **Your own providers.** The pipeline sets no timeout on a reranker or segmenter you write; set one in each.
 - **Search legs fail fast.** Any leg's error fails the whole search. Your caller decides whether to retry or show an error.
 
 ## Data sent to other services

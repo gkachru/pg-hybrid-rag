@@ -130,6 +130,45 @@ Registered metadata keys per tenant, maintained by `CachingMetadataCatalog.regis
 
 Primary key: `(tenant_id, ns, key)`.
 
+## rag_stores
+
+One row per [store](/reference/stores), shared by all tenants. Created by migration 025. With RLS, every role with `SELECT` reads it and only the owner writes it.
+
+| Column | Type | Null | Default | Description |
+|--------|------|------|---------|-------------|
+| `name` | `TEXT` | No | | Primary key. |
+| `table_name` | `TEXT` | No | | Documents table. Unique. |
+| `dimensions` | `INTEGER` | No | | Vector size. |
+| `config` | `JSONB` | No | | `{ embedder, normalizer?, segmenter? }` provider refs. |
+| `status` | `TEXT` | No | | `loading` or `ready`. |
+| `schema_version` | `INTEGER` | No | | Store table layout version. |
+| `created_at`, `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | |
+
+## rag_pipeline_configs
+
+Versioned [pipeline configs](/reference/pipeline-configs) per tenant. Created by migration 025.
+
+| Column | Type | Null | Default | Description |
+|--------|------|------|---------|-------------|
+| `tenant_id` | `UUID` | No | | |
+| `name` | `TEXT` | No | | Config name. |
+| `version` | `INTEGER` | No | | |
+| `store` | `TEXT` | No | | References `rag_stores(name)`. |
+| `config` | `JSONB` | No | | The config JSON. |
+| `active` | `BOOLEAN` | No | `false` | |
+| `created_at` | `TIMESTAMPTZ` | No | `NOW()` | |
+
+Primary key: `(tenant_id, name, version)`. The partial unique index `idx_rag_pipeline_configs_active (tenant_id, name) WHERE active` allows one active version per config.
+
+## Store tables
+
+`rag_documents_<name>`, created by `StoreManager.create`. Columns and defaults match [`rag_documents`](#rag-documents), with `vector(N)` set to the store's dimensions.
+
+- Indexes use the prefix `rs_<name>_` in place of `idx_rag_`: `tenant`, `content_fts`, `content_normalized_trgm`, `source`, `attributes`, `source_created`, `tenant_created`, plus `content_bigm` and `bm25_*` when the database has those features.
+- The vector index, `rs_<name>_embedding_ivfflat` or `_embedding_vchordrq`, is built by `finalize`.
+- The trigger `trg_rag_documents_<name>_tsvector` runs `rag_documents_tsvector_trigger()`.
+- With RLS, the policy is `rag_documents_<name>_tenant_isolation`, forced when `rag_documents` is.
+
 ## _rag_migrations
 
 Tracking table created by `ragMigrate`.
@@ -173,7 +212,7 @@ The trigger function described under [Trigger](#trigger).
 
 ## Row-level security
 
-Created only with `rls: true` (migrations 007, 019, 021 and 022).
+Created only with `rls: true` (migrations 007, 019, 021, 022 and 026). Store tables are covered under [Store tables](#store-tables).
 
 | Table | Policy |
 |-------|--------|
@@ -181,8 +220,9 @@ Created only with `rls: true` (migrations 007, 019, 021 and 022).
 | `rag_stop_words` | `rag_stop_words_tenant_isolation` |
 | `rag_synonyms` | `rag_synonyms_tenant_isolation` |
 | `rag_metadata_registry` | `rag_metadata_registry_tenant_isolation` |
+| `rag_pipeline_configs` | `rag_pipeline_configs_tenant_isolation` |
 
-Each table has `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY` (migration 021), and one policy for all commands:
+Each table has `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY` (migrations 021 and 026), and one policy for all commands:
 
 ```sql
 USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
@@ -191,6 +231,8 @@ USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::u
 - With no `WITH CHECK` clause, the same expression also checks inserted and updated rows, so a row can only be written for the current tenant.
 - `current_setting(..., true)` returns `NULL` when `app.current_tenant_id` was never set in the session, and an empty string after a transaction-local `set_config(..., true)` has ended. `NULLIF(..., '')` (migration 022) turns the empty string into `NULL`, so in both cases the policy matches no rows instead of raising an error. Before 022, the empty string reached the `::uuid` cast and failed with `invalid input syntax for type uuid`.
 - Because of `FORCE`, the policies also apply to the table owner, so a role that owns the tables must set `app.current_tenant_id` like any other role; without it, queries return no rows. Superusers and roles with `BYPASSRLS` are still exempt. Connect as a role that is subject to the policies.
+
+`rag_stores` has row-level security enabled but not forced, with the policy `rag_stores_read` (`FOR SELECT USING (true)`). With no other policy, only the table owner (and superusers and `BYPASSRLS` roles) can write it.
 
 See [Multi-tenancy and row-level security](/how-to/multi-tenancy-rls).
 

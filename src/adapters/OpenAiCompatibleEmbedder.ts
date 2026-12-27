@@ -1,4 +1,7 @@
 import type { EmbeddingProvider } from "../interfaces.js";
+import { defineHidden, post, withRetry, withTimeout } from "./httpClient.js";
+
+const ERROR_BODY_LIMIT = 4096;
 
 export interface OpenAiCompatibleEmbedderConfig {
   baseUrl: string;
@@ -56,10 +59,6 @@ function isRetryableError(err: unknown): boolean {
   return name === "AbortError" || name === "TypeError";
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** `${prefix}: ${text}`, or the text unchanged when the prefix is empty. */
 function withPrefix(prefix: string, text: string): string {
   return prefix ? `${prefix}: ${text}` : text;
@@ -72,8 +71,9 @@ function withPrefix(prefix: string, text: string): string {
  * for models trained without one.
  */
 export class OpenAiCompatibleEmbedder implements EmbeddingProvider {
-  private baseUrl: string;
-  private apiKey: string;
+  /** Hidden from util.inspect and JSON.stringify, with any password in the URL. */
+  private declare readonly baseUrl: string;
+  private declare readonly apiKey: string;
   private model: string;
   private queryPrefix: string;
   private documentPrefix: string;
@@ -84,8 +84,8 @@ export class OpenAiCompatibleEmbedder implements EmbeddingProvider {
   private retryBaseDelayMs: number;
 
   constructor(config: OpenAiCompatibleEmbedderConfig) {
-    this.baseUrl = config.baseUrl;
-    this.apiKey = config.apiKey;
+    defineHidden(this, "baseUrl", config.baseUrl);
+    defineHidden(this, "apiKey", config.apiKey);
     this.model = config.model;
     this.queryPrefix = config.queryPrefix ?? "query";
     this.documentPrefix = config.documentPrefix ?? "passage";
@@ -132,42 +132,36 @@ export class OpenAiCompatibleEmbedder implements EmbeddingProvider {
   }
 
   /** Run one request, retrying transient failures with exponential backoff. */
-  private async callApi(input: string[]): Promise<number[][]> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await this.fetchEmbeddings(input);
-      } catch (err) {
-        if (attempt >= this.maxRetries || !isRetryableError(err)) throw err;
-        await delay(this.retryBaseDelayMs * 2 ** attempt);
-      }
-    }
+  private callApi(input: string[]): Promise<number[][]> {
+    return withRetry(
+      {
+        maxRetries: this.maxRetries,
+        baseDelayMs: this.retryBaseDelayMs,
+        retryable: isRetryableError,
+      },
+      () => this.fetchEmbeddings(input),
+    );
   }
 
   /** A single embedding request, aborted if it exceeds `timeoutMs`. */
   private async fetchEmbeddings(input: string[]): Promise<number[][]> {
-    const controller = new AbortController();
-    const timer =
-      this.timeoutMs > 0 ? setTimeout(() => controller.abort(), this.timeoutMs) : undefined;
-    try {
-      const res = await fetch(`${this.baseUrl}/embeddings`, {
-        method: "POST",
+    const payload = await withTimeout(this.timeoutMs, undefined, (signal) =>
+      post({
+        label: "Embedding",
+        url: `${this.baseUrl}/embeddings`,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
         body: JSON.stringify({ input, model: this.model }),
-        signal: controller.signal,
-      });
-
-      if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new EmbeddingApiError(res.status, body);
-      }
-
-      return this.parseEmbeddings(await res.json(), input.length);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+        apiKey: this.apiKey,
+        signal,
+        errorBodyLimit: ERROR_BODY_LIMIT,
+        apiError: (status, body) => new EmbeddingApiError(status, body),
+        read: (res) => res.json() as Promise<unknown>,
+      }),
+    );
+    return this.parseEmbeddings(payload, input.length);
   }
 
   private parseEmbeddings(payload: unknown, expectedCount: number): number[][] {

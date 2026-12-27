@@ -101,7 +101,7 @@ The response is validated before use:
 
 When every entry has `index`, embeddings are reordered by `index`. When none has it, the response order is used. Other fields in the response are ignored.
 
-A `2xx` response whose body is not valid JSON rejects with the runtime's JSON parse error, which is not retried.
+A `2xx` response whose body is not valid JSON rejects with `SyntaxError` (`Embedding response is not valid JSON`), which is not retried. Request errors are described in [HTTP adapter errors](/reference/errors#http-adapter-errors).
 
 ## Retries
 

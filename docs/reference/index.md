@@ -17,6 +17,9 @@ package or created by its migrations.
 | [OpenAiCompatibleEmbedder](/reference/embedder) | The built-in embedding client. |
 | [Stop word and synonym loaders](/reference/loaders) | `CachingStopWordsLoader` and `CachingSynonymLoader`. |
 | [Metadata catalog and filter model](/reference/metadata-catalog) | `CachingMetadataCatalog` and `OpenAiCompatibleFilterModel`. |
+| [Pipeline configs](/reference/pipeline-configs) | Config JSON, `PipelineConfigStore`, `ProviderRegistry` and `PipelineFactory`. |
+| [Stores](/reference/stores) | `StoreManager` and one documents table per embedding model. |
+| [Rerankers](/reference/rerankers) | `CohereCompatibleReranker`, `TeiReranker` and `LlamaCppReranker`. |
 
 ## Data and contracts
 

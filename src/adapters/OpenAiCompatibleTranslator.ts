@@ -1,4 +1,7 @@
 import type { QueryTranslator } from "../interfaces.js";
+import { defineHidden, post } from "./httpClient.js";
+
+const ERROR_BODY_LIMIT = 4096;
 
 export interface OpenAiCompatibleTranslatorConfig {
   baseUrl: string;
@@ -51,7 +54,11 @@ function describeLanguage(code: string): string {
  * `ctx.signal`, and searches with the original query when it fails.
  */
 export class OpenAiCompatibleTranslator implements QueryTranslator {
-  constructor(private readonly config: OpenAiCompatibleTranslatorConfig) {
+  /** Hidden from util.inspect and JSON.stringify: it holds the apiKey. */
+  private declare readonly config: OpenAiCompatibleTranslatorConfig;
+
+  constructor(config: OpenAiCompatibleTranslatorConfig) {
+    defineHidden(this, "config", config);
     if (
       config.maxTokens !== undefined &&
       (!Number.isInteger(config.maxTokens) || config.maxTokens <= 0)
@@ -68,8 +75,9 @@ export class OpenAiCompatibleTranslator implements QueryTranslator {
     const direction = `Translate ${ctx.from ? `from ${describeLanguage(ctx.from)} ` : ""}into ${describeLanguage(ctx.to)}.`;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
+    const payload = await post({
+      label: "Translator",
+      url: `${baseUrl}/chat/completions`,
       headers,
       body: JSON.stringify({
         model,
@@ -80,12 +88,14 @@ export class OpenAiCompatibleTranslator implements QueryTranslator {
           { role: "user", content: query },
         ],
       }),
+      apiKey,
       signal: ctx.signal,
+      callerSignal: ctx.signal,
+      errorBodyLimit: ERROR_BODY_LIMIT,
+      apiError: (status, body) => new TranslatorApiError(status, body),
+      read: (res) =>
+        res.json() as Promise<{ choices?: Array<{ message?: { content?: unknown } }> } | null>,
     });
-    if (!res.ok) throw new TranslatorApiError(res.status, await res.text().catch(() => ""));
-    const payload = (await res.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    } | null;
     const content = payload?.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
       throw new TranslatorResponseError("response has no text in `choices[0].message.content`");

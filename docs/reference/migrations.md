@@ -1,6 +1,6 @@
 # Migrations
 
-This page specifies `ragMigrate`, its options, how it tracks and applies the SQL files shipped in the package's `sql/` directory, and what each migration (001-024) does.
+This page specifies `ragMigrate`, its options, how it tracks and applies the SQL files shipped in the package's `sql/` directory, and what each migration (001-027) does.
 
 ```ts
 import { createRequire } from "node:module";
@@ -59,6 +59,7 @@ With a bare `SqlClient`, retrying a partly applied file can fail, because not ev
 4. Drop optional files whose name contains `rls`, `cjk`, `vectorchord` or `textsearch` unless the matching option is `true`.
 5. Read the applied file names from `_rag_migrations` and skip those.
 6. For each remaining file: replace every `__EMBEDDING_DIM__` token with `embeddingDimensions`, split it into statements, run them (each with an empty parameter list), and insert the file name into `_rag_migrations`.
+7. If `025_pipeline_configs.sql` is applied, and `rag_documents` has RLS, first apply the 026 rules to `rag_pipeline_configs` and `rag_stores` where they are missing, even on a run without `rls`. Then bring every table listed in [`rag_stores`](/reference/stores) other than `default` up to date: enable RLS first, then add missing CJK and BM25 indexes, and replace IVFFlat with `vchordrq` on `ready` stores when VectorChord is in use. Features are those `rag_documents` has. A failure makes `ragMigrate` reject. The step also runs, best effort, when a later migration file fails, and `ragMigrate` then rejects with the migration's error.
 
 ### Idempotence
 
@@ -101,7 +102,7 @@ Files are split on top-level `;`. A `;` is not treated as a terminator inside a 
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `rls` | `boolean` | `false` | Apply row-level security (migrations 007, 019, 021 and 022). |
+| `rls` | `boolean` | `false` | Apply row-level security (migrations 007, 019, 021, 022 and 026). |
 | `cjk` | `boolean` | `false` | Apply pg_bigm support for Chinese, Japanese and Korean (migration 009). |
 | `vectorchord` | `boolean` | `false` | Replace the IVFFlat index with a VectorChord `vchordrq` index (migration 010). Requires `vchord` in `shared_preload_libraries` and a server restart. |
 | `bm25` | `boolean` | `false` | Create pg_textsearch BM25 indexes (migrations 011 and 015). Requires `pg_textsearch` in `shared_preload_libraries` and a server restart. |
@@ -144,6 +145,9 @@ The extensions themselves (pgvector, pg_trgm and the optional ones) must be inst
 | `022_rls_empty_tenant.sql` | `rls` | Drops and recreates the four tenant policies (`rag_documents_tenant_isolation`, `rag_stop_words_tenant_isolation`, `rag_synonyms_tenant_isolation`, `rag_metadata_registry_tenant_isolation`) with `USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)`. An empty setting, which a session reports after a transaction-local `set_config` has ended, then matches no rows instead of failing the `::uuid` cast. Also replaces the older single-argument policy form. |
 | `023_created_at_index.sql` | Always | Creates `idx_rag_source_created (tenant_id, source_type, created_at, id)` for keyset export (`RagExporter`) and age-based deletes (`deleteOlderThan`). |
 | `024_tenant_created_index.sql` | Always | Creates `idx_rag_tenant_created (tenant_id, created_at, id)` for keyset export with no `sourceTypes`. Adds one more B-tree maintained on every insert and delete. |
+| `025_pipeline_configs.sql` | Always | Creates `rag_stores`, `rag_pipeline_configs` and the partial unique index `idx_rag_pipeline_configs_active`. |
+| `026_pipeline_configs_rls.sql` | `rls` | Enables and forces row-level security on `rag_pipeline_configs`, with a tenant-isolation policy. Enables row-level security on `rag_stores` with a read-only policy, so only its owner can write it. |
+| `027_trigger_language_cast.sql` | Always | Replaces the function `rag_documents_tsvector_trigger()` so that it calls `rag_fts_config()` with a `text` argument. Another function with that name and a `varchar` argument can then not run in its place. No rows are rewritten. |
 
 Notes:
 

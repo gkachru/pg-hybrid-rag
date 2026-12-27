@@ -6,12 +6,16 @@ export type { CachingStopWordsLoaderConfig } from "./adapters/CachingStopWordsLo
 export { CachingStopWordsLoader } from "./adapters/CachingStopWordsLoader.js";
 export type { CachingSynonymLoaderConfig } from "./adapters/CachingSynonymLoader.js";
 export { CachingSynonymLoader } from "./adapters/CachingSynonymLoader.js";
+export type { CohereCompatibleRerankerConfig } from "./adapters/CohereCompatibleReranker.js";
+export { CohereCompatibleReranker } from "./adapters/CohereCompatibleReranker.js";
 export type { EldLanguageDetectorConfig, EldLike } from "./adapters/EldLanguageDetector.js";
 export { EldLanguageDetector } from "./adapters/EldLanguageDetector.js";
 export { Bm25Fts } from "./adapters/fts/Bm25Fts.js";
 export { TsvectorFts } from "./adapters/fts/TsvectorFts.js";
 export type { IntlSegmenterAdapterConfig } from "./adapters/IntlSegmenter.js";
 export { IntlSegmenterAdapter } from "./adapters/IntlSegmenter.js";
+export type { LlamaCppRerankerConfig } from "./adapters/LlamaCppReranker.js";
+export { LlamaCppReranker } from "./adapters/LlamaCppReranker.js";
 export type { OpenAiCompatibleEmbedderConfig } from "./adapters/OpenAiCompatibleEmbedder.js";
 export {
   EmbeddingApiError,
@@ -32,16 +36,46 @@ export {
 } from "./adapters/OpenAiCompatibleTranslator.js";
 export type { PostgresRagDatabaseOptions } from "./adapters/PostgresRagDatabase.js";
 export { PostgresRagDatabase } from "./adapters/PostgresRagDatabase.js";
+export { RerankerApiError, RerankerResponseError } from "./adapters/rerankHttp.js";
 export type { BuiltFilters, SearchFilters } from "./adapters/sqlHelpers.js";
 export { buildFilters, toRankedCandidate } from "./adapters/sqlHelpers.js";
+export type { TeiRerankerConfig } from "./adapters/TeiReranker.js";
+export { TeiReranker } from "./adapters/TeiReranker.js";
+export type { StoreTable } from "./adapters/tableName.js";
 export { Chunker, type ChunkerConfig } from "./Chunker.js";
+// Saved pipeline configs and stores
+export { eldDefinition } from "./config/definitions.js";
+export type { PipelineConfigStoreOptions } from "./config/PipelineConfigStore.js";
+export { PipelineConfigStore } from "./config/PipelineConfigStore.js";
+export type { LoadedPipeline, PipelineFactoryConfig } from "./config/PipelineFactory.js";
+export { PipelineFactory } from "./config/PipelineFactory.js";
+export { createDefaultRegistry, ProviderRegistry } from "./config/registry.js";
+export type {
+  Connection,
+  ConnectionSource,
+  PipelineConfig,
+  PipelineConfigVersion,
+  ProviderContext,
+  ProviderDefinition,
+  ProviderKind,
+  ProviderMap,
+  ProviderRef,
+  SearchDefaults,
+  StoreFeatures,
+  StoreProviders,
+  StoreRecord,
+} from "./config/types.js";
 // Core
 export {
   AttributeFiltersUnsupportedError,
   CapabilityUnsupportedError,
+  ConfigNotFoundError,
+  ConfigValidationError,
   InvalidCursorError,
   ReferenceNotFoundError,
   RetentionIncompleteError,
+  StoreError,
+  UnknownProviderError,
 } from "./errors.js";
 // Interfaces
 export type {
@@ -64,6 +98,7 @@ export type {
   SqlClient,
   StopWordsProvider,
   SynonymProvider,
+  TextChunker,
   TransactionProvider,
 } from "./interfaces.js";
 export { detectLanguage } from "./language.js";
@@ -97,7 +132,7 @@ export { LanguageNormalizer, normalizeForLanguage } from "./normalize.js";
 export { stripTrailingPunctuation, TRAILING_PUNCTUATION } from "./punctuation.js";
 export type { RagExporterConfig } from "./RagExporter.js";
 export { RagExporter } from "./RagExporter.js";
-export type { RagIndexerConfig } from "./RagIndexer.js";
+export type { IndexTextOptions, RagIndexerConfig } from "./RagIndexer.js";
 export { RagIndexer } from "./RagIndexer.js";
 export type { RagPipelineConfig } from "./RagPipeline.js";
 export { RagPipeline } from "./RagPipeline.js";
@@ -105,6 +140,13 @@ export type { LanguageRecommendation } from "./recommend.js";
 export { recommendForLanguage } from "./recommend.js";
 export { applyRRF } from "./rrf.js";
 export { removeStopWords } from "./stopWords.js";
+export type {
+  AdoptDefinition,
+  FinalizeOptions,
+  StoreDefinition,
+  StoreManagerOptions,
+} from "./stores/StoreManager.js";
+export { StoreManager } from "./stores/StoreManager.js";
 export { buildBm25Query, buildFtsQuery, expandQueryWithSynonyms } from "./synonymExpander.js";
 // Types
 export type {

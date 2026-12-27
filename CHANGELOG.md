@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+- Stored pipeline configs: `PipelineConfigStore` saves versioned per-tenant index and search configs
+  in Postgres, and `PipelineFactory` builds a matching indexer and search pipeline from a tenant ID
+  and a config name. Activating an older version rolls back.
+- Provider registry: `createDefaultRegistry()`; an app registers its own implementations by name.
+- Stores: `StoreManager` creates one documents table per embedding model (`create`, `finalize`,
+  `adopt`, `update`, `get`), so one database can hold models with different dimensions. `finalize`
+  turns off `statement_timeout`, raises `maintenance_work_mem` up to 1024 MB for an IVFFlat build,
+  and takes `maintenanceWorkMemMb`. `StoreManager` runs as the owner of `rag_stores`.
+- `PipelineFactory.load(..., { fresh: true })` reads the config and store rows from the database.
+  Use it for indexing and deleting.
+- `ProviderDefinition` members `check` and `requiresFeature`.
+- `LlamaCppReranker` for `llama-server --reranking`. It converts llama.cpp's raw scores to 0 to 1.
+- `CohereCompatibleReranker` and `TeiReranker`. `TeiReranker` splits large inputs into requests of
+  `batchSize` (default 8). Timeouts are not retried, redirects are refused, responses are limited
+  to 10 MB and error bodies to 1 KB.
+- Limits on saved configs and connections: see the pipeline config reference. For example, `overlap`
+  (default 75) is at most half of the chunk size. `activate` and the first `load` validate again.
+- `recommendForLanguage` returns `keywordMinScore`: `0.6` for Thai, `0.35` for other languages. The
+  search default stays `0.35`.
+- Saved configs can set `index.attributeLimits` and `search.filterLimits`.
+- Optional `table` on `PostgresRagDatabase` and `CachingMetadataCatalog`, `chunker` and
+  `indexText()` on `RagIndexer`, and `searchDefaults` on `RagPipeline`.
+- Migrations 025 (`rag_stores`, `rag_pipeline_configs`) and 026 (RLS, only with `rls`: tenant
+  isolation on configs, and `rag_stores` writable only by its owner). `ragMigrate` then applies
+  newly enabled features to every store table, and still tries to when a migration fails. When
+  `rag_documents` has RLS, it also applies the 026 rules without the `rls` option.
+
+### Changed
+
+- Migration 027 replaces the trigger function `rag_documents_tsvector_trigger()` so that it casts
+  the language to `text`. No rows are rewritten.
+- `insertChunks` and `replaceSource` accept more than 6,553 chunks, using several statements in one
+  transaction. `insertChunks` then needs `withConnection` to pin one connection.
+
+### Security
+
+- Up to 0.7.5, an API key or a URL password could appear in error messages of
+  `OpenAiCompatibleEmbedder`, `OpenAiCompatibleTranslator` and `OpenAiCompatibleFilterModel` in
+  three cases: a line break inside the key (on Node), a service that echoes the key, and credentials
+  in the URL. Search your logs for `is an invalid header value` and `Embedding API error` (also
+  `Translator API error` and `Filter model API error`), and rotate any key found there.
+- These errors no longer contain the key, the URL or a `cause`. They keep the error name and the
+  system error code, and service replies are cut to 4 KB. The adapters also hide the key and URL
+  from `util.inspect` and `JSON.stringify`.
+
+### Upgrade notes for existing clients
+
+Stores and configs are optional. On PostgreSQL 13 and 14, and databases upgraded from them, run
+`REVOKE CREATE ON SCHEMA public FROM PUBLIC`.
+
+| Your setup | Effect of upgrading |
+|---|---|
+| Uses the classes directly | No new required option, and the same search and insert SQL on `rag_documents` up to 6,553 chunks. Adapter error messages change (see Security) |
+| Runs `ragMigrate` | Two new empty tables, and 027 replaces the trigger function. No rows are rewritten, no backfill, no long lock |
+| Applies the SQL files with your own tool | Apply 027. 025 and 026 are needed only to use stores and configs |
+| Custom `RagDatabase`, embedder, reranker or chunker | None. Those interfaces do not change |
+| Custom `FtsStrategy` | None on `rag_documents`; declare `supportsCustomTable` to use it with another store |
+| Old and new library versions on one migrated database | Both work; old versions never read the new tables |
+
+A `^0.7.x` range does not pick up 0.8.0 automatically.
+
 ## 0.7.5
 
 ### Added

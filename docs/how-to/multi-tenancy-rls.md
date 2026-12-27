@@ -1,6 +1,6 @@
 # Isolate tenants with RLS
 
-Every table the library manages has a `tenant_id` column, and every query it issues filters on it. This guide adds PostgreSQL row-level security (RLS) on top, so the database itself rejects cross-tenant reads and writes, and explains which mistakes fail closed and which don't.
+Every table that holds tenant data has a `tenant_id` column, and every query for that data filters on it. The shared table `rag_stores` holds store definitions and no tenant data. This guide adds PostgreSQL row-level security (RLS) on top, so the database itself rejects cross-tenant reads and writes, and explains which mistakes fail closed and which don't.
 
 ## Before you begin
 
@@ -29,6 +29,13 @@ await ragMigrate(ownerProvider, { sqlDir, rls: true, embeddingDimensions: 1024 }
 | `rag_metadata_registry` | 019 |
 | All four tables: `FORCE ROW LEVEL SECURITY` | 021 |
 | All four policies recreated to treat an empty setting as unset | 022 |
+| `rag_pipeline_configs`: enabled, forced, same policy form | 026 |
+
+`rag_stores` has no `tenant_id`. Migration 026 gives it a read-only policy: every role with `SELECT` reads all rows, and only the table owner writes them. It is not forced.
+
+When `rag_documents` has RLS, `ragMigrate` also applies the 026 rules to `rag_pipeline_configs` and `rag_stores` if they are missing, even on a run without `rls: true`.
+
+Store tables get the same policy as `rag_documents`; see [Use saved pipelines with RLS](#use-saved-pipelines-with-rls).
 
 Each policy is `USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)` (the `NULLIF` form is from migration 022). It has no separate `WITH CHECK`, so the same condition also applies to inserted and updated rows.
 
@@ -49,6 +56,19 @@ Tables added by future migrations need the same grant. Either grant again after 
 ```sql
 ALTER DEFAULT PRIVILEGES FOR ROLE rag_owner IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO rag_app;
+```
+
+Default privileges also cover the shared tables, which the application must not write. After migrating, take that access back:
+
+```sql
+REVOKE INSERT, UPDATE, DELETE ON rag_stores, _rag_migrations FROM rag_app;
+```
+
+On PostgreSQL 13 and 14, and on databases upgraded from them, every role can create objects in `public`. Remove that right, then grant `CREATE` only to the roles that need it, such as the owner role:
+
+```sql
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CREATE ON SCHEMA public TO rag_owner;
 ```
 
 ### 3. Set the tenant per transaction
@@ -152,6 +172,54 @@ Also confirm the role can't bypass the policies:
 ```sql
 SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'rag_app';  -- both false
 ```
+
+## Use saved pipelines with RLS
+
+For [saved pipeline configs](/how-to/saved-pipelines), grant the application role two more tables:
+
+```sql
+GRANT SELECT ON rag_stores TO rag_app;
+GRANT SELECT, INSERT, UPDATE ON rag_pipeline_configs TO rag_app;  -- SELECT only if the app just loads configs
+```
+
+If you use the default privileges from step 2, run the `REVOKE` shown there.
+
+`rag_pipeline_configs` is forced, so the owner role also needs `app.current_tenant_id` to save, activate or read configs.
+
+Pass `PipelineFactory` and `PipelineConfigStore` a function that returns the provider for a tenant, with `manageTransaction: false` because `tenantProvider` opens the transaction:
+
+```ts
+import {
+  type ConnectionSource,
+  PipelineConfigStore,
+  PipelineFactory,
+  type ProviderRegistry,
+  type TransactionProvider,
+} from "pg-hybrid-rag";
+
+declare function tenantProvider(tenantId: string): TransactionProvider;
+declare const registry: ProviderRegistry;
+declare const connections: ConnectionSource;
+
+const configs = new PipelineConfigStore({
+  registry,
+  txProvider: tenantProvider,
+  manageTransaction: false,
+});
+const factory = new PipelineFactory({
+  registry,
+  connections,
+  txProvider: tenantProvider,
+  manageTransaction: false,
+});
+```
+
+Stores follow these rules:
+
+- A store created by `StoreManager` gets the RLS settings that `rag_documents` has. The policy is named `<table>_tenant_isolation`.
+- Enabling RLS later with `ragMigrate(provider, { rls: true })` also applies it to every store table. Run it as the role that owns those tables, which is why the setup role and the migration role should be the same.
+- `StoreManager` needs no tenant: give it a plain provider for the setup role. That role must own `rag_stores`, because the policy lets no one else write it.
+- `grantTo` covers the store table and `rag_stores` at creation time. It does not grant `rag_pipeline_configs`.
 
 ## What fails closed
 

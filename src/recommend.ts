@@ -12,6 +12,10 @@ export const RECOMMENDED_DIMENSIONS = 1024;
 export const RECOMMENDED_MAX_TOKENS = 8192;
 /** Starting-point vectorMinScore for RECOMMENDED_EMBEDDER's cosine calibration (validate per corpus). */
 export const RECOMMENDED_VECTOR_MIN_SCORE = 0.4;
+/** Starting-point keywordMinScore. Mirrors DEFAULTS.keywordMinScore (a test asserts this). */
+export const RECOMMENDED_KEYWORD_MIN_SCORE = 0.35;
+/** Starting-point keywordMinScore for Thai. */
+export const RECOMMENDED_THAI_KEYWORD_MIN_SCORE = 0.6;
 
 /** A Postgres FTS stemming group: one regconfig + the language codes it covers. */
 export interface FtsStemmingGroup {
@@ -58,6 +62,11 @@ export interface LanguageRecommendation {
   maxTokens: number;
   /** Suggested vectorMinScore for `embedder`'s cosine calibration (a starting point). */
   vectorMinScore: number;
+  /**
+   * Suggested starting point for the keyword leg's keywordMinScore. Measured for Arabic, Thai and
+   * (small test) English; the library default for the rest.
+   */
+  keywordMinScore: number;
   /** Postgres FTS regconfig for this language ('english', 'arabic', …), or 'none' (simple). */
   stemming: string;
   /** normalizeForLanguage applies more than NFC for this language (Arabic folding; Thai digits and mai yamok). */
@@ -87,7 +96,8 @@ function stemmingForLanguage(language: string): string {
  * to the right place (search options, ragMigrate options, provider construction). `stemming` and
  * `isCjk` match the exact code, the way the database and adapter route it ("pt-BR" is not
  * stemmed; "zh-TW" is not routed to pg_bigm). `needsNormalization` uses the base code, as
- * normalizeForLanguage does ("ar-MA" → "ar"). Unknown/empty codes return the multilingual default
+ * normalizeForLanguage does ("ar-MA" → "ar"), and so does `keywordMinScore`, a score threshold
+ * rather than routing ("th-TH" → "th"). Unknown/empty codes return the multilingual default
  * with whitespace/simple structural assumptions. Never throws.
  */
 export function recommendForLanguage(language: string): LanguageRecommendation {
@@ -97,6 +107,8 @@ export function recommendForLanguage(language: string): LanguageRecommendation {
     dimensions: RECOMMENDED_DIMENSIONS,
     maxTokens: RECOMMENDED_MAX_TOKENS,
     vectorMinScore: RECOMMENDED_VECTOR_MIN_SCORE,
+    keywordMinScore:
+      base === "th" ? RECOMMENDED_THAI_KEYWORD_MIN_SCORE : RECOMMENDED_KEYWORD_MIN_SCORE,
     stemming: stemmingForLanguage(language),
     needsNormalization: NORMALIZED_LANGUAGES.includes(base),
     isCjk: CJK_LANGUAGES.includes(language),

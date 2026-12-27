@@ -126,6 +126,8 @@ A `Segmenter` inserts spaces at word boundaries. The library applies it to the l
    const results = await pipeline.search("วิธีเปลี่ยนรหัสผ่าน", { language: "th" });
    ```
 
+For Thai, start with `keywordMinScore: 0.6`, with or without a segmenter: in our benchmark it scored better than the default `0.35`, or about the same on reworded queries. See [Set keywordMinScore for your language](/how-to/tune-relevance#set-keywordminscore-for-your-language).
+
 ::: warning IntlSegmenterAdapter is a reference implementation
 Its output depends on the ICU word-break dictionary in your Node or Bun build. Words missing from that dictionary, such as loanwords and product names, can be split into fragments. Check it on your own text, and use a dictionary-based or model-based segmenter behind the `Segmenter` interface if the splits are poor.
 :::

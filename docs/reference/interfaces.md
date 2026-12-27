@@ -20,9 +20,10 @@ import type {
 | [`RagDatabase`](#ragdatabase) | `RagPipeline`, `RagIndexer` | `PostgresRagDatabase` |
 | [`FtsStrategy`](#ftsstrategy) | `PostgresRagDatabase` (`fts` option) | `TsvectorFts`, `Bm25Fts` |
 | [`ChunkingProvider`](#chunkingprovider) | Your indexing code | `Chunker` |
+| [`TextChunker`](#textchunker) | `RagIndexer.indexText`, the `chunker` provider kind | `Chunker` |
 | [`StopWordsProvider`](#stopwordsprovider) | `RagPipeline` (optional) | `CachingStopWordsLoader` |
 | [`SynonymProvider`](#synonymprovider) | `RagPipeline` (optional) | `CachingSynonymLoader` |
-| [`RerankerProvider`](#rerankerprovider) | `RagPipeline` (optional) | None |
+| [`RerankerProvider`](#rerankerprovider) | `RagPipeline` (optional) | [`CohereCompatibleReranker`, `TeiReranker`, `LlamaCppReranker`](/reference/rerankers) |
 | [`Normalizer`](#normalizer) | `RagPipeline`, `RagIndexer` (optional) | `LanguageNormalizer` |
 | [`Segmenter`](#segmenter) | `RagPipeline`, `RagIndexer`, `PostgresRagDatabase`, `Chunker` (optional) | `IntlSegmenterAdapter` |
 | [`RagLogger`](#raglogger) | Pipeline and indexer (optional) | None (no-op default) |
@@ -131,11 +132,12 @@ The storage and search back end used by `RagPipeline`, `RagIndexer` and `RagExpo
 ```ts
 interface FtsStrategy {
   readonly supportsAttributeFilters?: boolean;
+  readonly supportsCustomTable?: boolean;
   search(client: SqlClient, ctx: FtsContext): Promise<RankedCandidate[]>;
 }
 ```
 
-The full-text leg of `PostgresRagDatabase`. An implementation builds its own query form from `ctx.query` and `ctx.synonyms` and owns the leg's SQL. It runs on the connection it is given and returns candidates best first. Set `supportsAttributeFilters` to `true` only if `search` applies `ctx.attributeFilter`; otherwise `PostgresRagDatabase` reports filters as unsupported. See [FTS strategies](/reference/fts-strategies).
+The full-text leg of `PostgresRagDatabase`. An implementation builds its own query form from `ctx.query` and `ctx.synonyms` and owns the leg's SQL. It runs on the connection it is given and returns candidates best first. Set `supportsAttributeFilters` to `true` only if `search` applies `ctx.attributeFilter`; otherwise `PostgresRagDatabase` reports filters as unsupported. Set `supportsCustomTable` to `true` only if `search` reads `ctx.store`; without it `PostgresRagDatabase` rejects a custom `table`. See [FTS strategies](/reference/fts-strategies).
 
 ### FtsContext
 
@@ -150,6 +152,7 @@ The full-text leg of `PostgresRagDatabase`. An implementation builds its own que
 | `sourceIds` | `string[]` (optional) | Restrict to these source IDs. |
 | `languages` | `string[]` (optional) | Restrict to rows in these languages. |
 | `attributeFilter` | `ValidatedFilter` (optional) | Already-validated attribute filter that the strategy must apply. |
+| `store` | `StoreTable` (optional) | `{ table, indexPrefix }` to search. Set only for a non-default table. |
 
 `buildFilters` and `toRankedCandidate` (see [Utilities](/reference/utilities#sql-helpers)) build the shared filter clauses and map rows the same way the shipped strategies do.
 
@@ -188,6 +191,17 @@ interface ChunkingProvider {
 | `chunkSegmented` | Optional. Uses an injected `Segmenter` to find word boundaries in scripts without spaces, and returns chunks with natural (unsegmented) text. |
 
 See [Chunker](/reference/chunker).
+
+### TextChunker
+
+<!-- no-check -->
+```ts
+interface TextChunker {
+  chunk(text: string, metadata: Record<string, string>): Chunk[] | Promise<Chunk[]>;
+}
+```
+
+The chunker `RagIndexer.indexText` calls, and what a `chunker` provider definition creates. Unlike `ChunkingProvider`, it may be async. `Chunker` satisfies it.
 
 ### Normalizer
 

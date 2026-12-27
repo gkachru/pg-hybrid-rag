@@ -1,5 +1,6 @@
 import type { HybridSearchParams } from "../types.js";
 import { buildFilters } from "./sqlHelpers.js";
+import { assertIdentifier, DEFAULT_TABLE } from "./tableName.js";
 
 /**
  * SQL + params for the hybrid search's vector leg (IVFFlat or vchordrq — identical SQL).
@@ -13,7 +14,9 @@ import { buildFilters } from "./sqlHelpers.js";
 export function buildHybridVectorLegSql(
   p: HybridSearchParams,
   iterative: boolean,
+  table = DEFAULT_TABLE,
 ): { sql: string; params: unknown[] } {
+  const source = assertIdentifier(table);
   const baseParams: unknown[] = [p.tenantId, p.embeddingStr, p.vectorMinScore, p.candidateLimit];
   const f = buildFilters(p, 5);
   const sql = iterative
@@ -21,7 +24,7 @@ export function buildHybridVectorLegSql(
           WITH candidates AS MATERIALIZED (
             SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
                    embedding <=> $2::vector AS distance
-            FROM rag_documents
+            FROM ${source}
             WHERE tenant_id = $1
               ${f.clause}
             ORDER BY embedding <=> $2::vector
@@ -36,7 +39,7 @@ export function buildHybridVectorLegSql(
     : `
           SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,
                  1 - (embedding <=> $2::vector) as score
-          FROM rag_documents
+          FROM ${source}
           WHERE tenant_id = $1
             AND 1 - (embedding <=> $2::vector) >= $3
             ${f.clause}

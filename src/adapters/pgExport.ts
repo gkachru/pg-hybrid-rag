@@ -23,7 +23,7 @@ function parseEmbedding(row: Record<string, unknown>): number[] {
 
 /** One keyset page of stored vectors, mapped to ExportRow. The SQL limit is `p.limit`. */
 export async function exportVectors(ctx: PgContext, p: ExportVectorsParams): Promise<ExportRow[]> {
-  const { sql, params } = buildExportSql(p);
+  const { sql, params } = buildExportSql(p, ctx.table);
   const rows = await ctx.txProvider.withConnection((client) =>
     client.query<Record<string, unknown>>(sql, params),
   );

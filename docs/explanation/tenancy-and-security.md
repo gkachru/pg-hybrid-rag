@@ -4,7 +4,9 @@ This page explains how pg-hybrid-rag keeps tenants apart, what row-level securit
 
 ## A tenant id on everything
 
-Every library data table has a `tenant_id` column: `rag_documents`, `rag_stop_words`, `rag_synonyms` and `rag_metadata_registry`. Every search, indexing, loader and catalog query the library issues filters on it.
+Every table that holds tenant data has a `tenant_id` column: `rag_documents`, `rag_stop_words`, `rag_synonyms`, `rag_metadata_registry`, `rag_pipeline_configs` and the table of each [store](/how-to/multiple-embedding-models). Every search, indexing, loader, catalog and config query the library issues filters on it.
+
+The store registry, `rag_stores`, is the exception. It has no `tenant_id`, because all tenants share the stores. It holds each store's table name, dimensions and provider settings, including connection names, but no URLs, API keys or documents.
 
 The tenant is fixed at construction for the objects that act on behalf of one tenant. A `RagPipeline` or `RagIndexer` takes `tenantId` in its config, and every search or index call uses it. You cannot pass a different tenant per call by mistake, because there is no per-call tenant parameter. `PostgresRagDatabase` receives the tenant with each call, so one database adapter can serve many tenants. The caching loaders and the metadata catalog take the tenant as an argument and cache per tenant.
 
@@ -14,7 +16,7 @@ A typical service builds a pipeline per request, or caches one per tenant, and s
 
 The `WHERE tenant_id = $1` clauses are the first layer. They depend on the application passing the right tenant id. Row-level security (RLS) adds a check inside Postgres that holds even if application code is wrong.
 
-`ragMigrate({ rls: true })` applies policies to the four tenant tables. Each policy allows a row only when its `tenant_id` equals the `app.current_tenant_id` setting:
+`ragMigrate({ rls: true })` applies policies to the four tenant tables and to `rag_pipeline_configs`, and makes the shared `rag_stores` table writable only by its owner. Each tenant policy allows a row only when its `tenant_id` equals the `app.current_tenant_id` setting:
 
 ```sql
 USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
