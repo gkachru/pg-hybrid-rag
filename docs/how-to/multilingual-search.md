@@ -107,8 +107,7 @@ const { results, diagnostics } = await pipeline.searchWithDiagnostics(
     language: "fr", // or "auto", see below
     fallbackLanguages: ["ar", "en"], // regional first, then global
     vectorMinScore: 0.3,
-    minMatch: { vector: 0.55, keyword: 0.9 },
-    fallbackMinMatch: { vector: 0.45 },
+    minMatch: { vector: 0.5, keyword: 0.9 }, // starting values for bge-m3, see "Set the thresholds"
   },
 );
 
@@ -136,7 +135,7 @@ Vector search always returns its nearest chunks, relevant or not, so `minMatch` 
 
 A result found only by the full-text leg never counts as a match, because full-text scores have no fixed scale.
 
-`fallbackMinMatch` overrides `minMatch`, field by field, for steps in a language other than the query's, and for every step when the query's language is unknown. Set it unless you translate the query: correct matches score much lower across languages.
+`fallbackMinMatch` overrides `minMatch`, field by field, for steps in a language other than the query's, and for every step when the query's language is unknown. Set it when you rerank without translating the query: correct matches then get much lower reranker scores across languages. Lowering the `vector` threshold for fallbacks finds more answers too, but lets many more wrong ones through (see the table below).
 
 `vectorMinScore` and `keywordMinScore` still apply first, so they must not be above the thresholds. The default `vectorMinScore` of `0.8` is too high for most embedders here; the search throws if it exceeds `minMatch.vector`.
 
@@ -146,11 +145,19 @@ Starting points for `BAAI/bge-m3` and `BAAI/bge-reranker-v2-m3`:
 | --- | --- | --- |
 | With reranking (recommended) | `reranker: 0.5` | `reranker: 0.05` |
 | With reranking and a `queryTranslator` | `reranker: 0.5` | `reranker: 0.5` |
-| Vector only, encyclopedia-style text | `vector: 0.55` | `vector: 0.45` |
-| Vector only, FAQ content with questions indexed | `vector: 0.65` | Not measured |
+| No reranking, encyclopedia-style text | `vector: 0.5` | `vector: 0.5` |
+| No reranking, FAQ content with questions indexed | `vector: 0.65` | Not measured |
+
+Without reranking, the thresholds trade missed answers against wrong ones. These figures are for the vector score alone, on 1,190 public questions in six languages, each threshold tuned on one part of the articles and measured on the rest:
+
+| Query's language / other languages | Right, answer in the query's language | Right, answer only in another language | Wrong answer when none exists |
+| --- | --- | --- | --- |
+| `0.50` / `0.50` | 84% | 52% | 27% |
+| `0.53` / `0.51` | 70% | 56% | 20% |
+| `0.57` / `0.54` | 60% | 44% | 11% |
 
 ::: warning Calibrate on your own content
-These values come from small tests on public question-answering data and two FAQ sets. Vector scores separate good matches from bad ones only moderately: in an end-to-end test with 203 questions in six languages, vector-only search returned a wrong answer to about half of the questions the content could not answer, against one in ten with reranking. The right value depends on the content. Run a sample of real queries, including some your content cannot answer, and compare `diagnostics.languageFallback.steps[].topScores` between the two groups. Set the thresholds high for that run (for example `vector: 1, reranker: 1`), so that no step matches and every language reports its scores.
+These values come from small tests on public question-answering data and two FAQ sets. Vector scores separate good matches from bad ones only moderately. In a separate end-to-end test with 203 questions, searches with reranking at `0.5` / `0.05` answered 80% of the questions whose answer was only in another language, and gave a wrong answer to 10% of those the content could not answer. The right value depends on the content. Run a sample of real queries, including some your content cannot answer, and compare `diagnostics.languageFallback.steps[].topScores` between the two groups. Set the thresholds high for that run (for example `vector: 1, reranker: 1`), so that no step matches and every language reports its scores.
 :::
 
 ### Detect the language
@@ -173,7 +180,7 @@ await pipeline.search(query, {
   language: "auto",
   fallbackLanguages: ["ar", "en"],
   vectorMinScore: 0.3,
-  minMatch: { vector: 0.55, keyword: 0.9 },
+  minMatch: { vector: 0.5, keyword: 0.9 },
 });
 ```
 
@@ -200,7 +207,7 @@ Return the codes your documents are indexed with: `es`, not `spa`. Detection run
 
 ### Translate the query
 
-With a multilingual embedder the original query already finds content in other languages. A `queryTranslator` improves this: each step in another language then uses the translated query for the embedding, the lexical legs and the reranker. In the same test it raised the share of correct fallback answers from 65% to 74% without reranking; with reranking the gain was small (80% to 84%). It used human translations, so expect less from a machine translator.
+With a multilingual embedder the original query already finds content in other languages. A `queryTranslator` improves this: each step in another language then uses the translated query for the embedding, the lexical legs and the reranker. In the end-to-end test above it raised the share of correct fallback answers from 65% to 74% without reranking; with reranking the gain was small (80% to 84%). That test used human translations, so expect less from a machine translator.
 
 ```ts
 import { OpenAiCompatibleTranslator, RagPipeline } from "pg-hybrid-rag";
@@ -216,15 +223,73 @@ const pipeline = new RagPipeline({
     model: "your-fast-model",
     apiKey,
   }),
-  queryTranslationTimeoutMs: 500,
+  queryTranslationTimeoutMs: 1000, // the default, 500, is too short for many hosted models
 });
 ```
 
 - A translated query is in the language of the content, so its scores are not lower. Do not loosen the threshold for it: with `reranker: 0.05`, translated queries got a wrong answer to 28% of the unanswerable questions, against 14% with `0.5`, for the same share of correct answers.
-- It adds one translation call and one embedding call per fallback step, and nothing when the query's own language answers.
+- It adds one translation call and one embedding call per fallback step, and nothing when the query's own language answers. Steps run one after another, so a search that reaches a second fallback waits for two translations.
 - If translation fails or exceeds `queryTranslationTimeoutMs` (default `500`), that step uses the original query and logs a warning.
+- Measure your model's latency and set the timeout above it. In a test of 7,200 calls to a small hosted model (Gemini 3.5 Flash Lite through OpenRouter), about one in five finished within 500 ms and 94% within 1,000 ms. With the default timeout, most of those steps would have searched with the original query.
 - The user's query text is sent to the translation service. Check that your data policy allows it.
 - To use another service, implement `QueryTranslator`: `translate(query, { from, to, signal })` returns the translated text. `from` is `null` when the query's language is unknown.
+
+## Send multilingual results to an LLM
+
+If a language model reads the results and writes the answer, stopping at the first matching language can cost you the answer: a plausible but wrong chunk in the first language ends the chain, and the model never sees the right one. The model can ignore a chunk that doesn't help, but it can't use one that search didn't return.
+
+Instead, take the top results from every language and let the model choose. Run one ordinary search per language, without `fallbackLanguages`:
+
+```ts
+import type { RagResult } from "pg-hybrid-rag";
+
+async function searchEachLanguage(question: string, languages: string[], perLanguage = 2) {
+  const found = await Promise.all(
+    languages.map((language) =>
+      pipeline.search(question, {
+        language, // this language's stemming and index routing
+        languages: [language], // only this language's documents
+        topK: perLanguage,
+        vectorMinScore: 0.3, // low: the model decides what is relevant
+      }),
+    ),
+  );
+  return found.flatMap((results, i) => results.map((result) => ({ language: languages[i], result })));
+}
+
+function buildPrompt(question: string, sources: Array<{ language: string; result: RagResult }>) {
+  const numbered = sources.map((s, i) => `[${i + 1}] (${s.language}) ${s.result.content}`);
+  return `Sources:\n\n${numbered.join("\n\n")}\n\nQuestion: ${question}`;
+}
+
+const systemPrompt = `Answer in the language of the question.
+Use only the numbered sources, and cite each fact with its source number, like [1].
+If sources disagree, prefer the ones listed first.
+If the sources do not contain the answer, say that you could not find it.`;
+
+const sources = await searchEachLanguage(query, ["fr", "ar", "en"]); // most preferred first
+const prompt = buildPrompt(query, sources);
+```
+
+List the languages in order of preference: the user's own language first, then the order you would use for `fallbackLanguages`. The sources keep that order, which is what "prefer the ones listed first" relies on.
+
+How often the chunk with the answer reached the prompt, using the vector score alone on the 1,190 questions above:
+
+| Approach | Answer only in another language |
+| --- | --- |
+| Stop at the first language with a match (`0.55` / `0.45`) | 69% |
+| Top 1 from each of three languages | 92% |
+| Top 2 from each | 97% |
+| Top 3 from each | 98% |
+
+These were small collections of 60 to 180 passages per language. Expect lower figures on a large one, and raise `perLanguage` if your own evaluation shows misses.
+
+What it costs:
+
+- **More database work and a longer prompt.** Every search queries every language, and the query is embedded once per search. If that matters, wrap your embedder in a small cache.
+- **More reliance on the model to say no.** Unrelated chunks always reach it. Test it with questions your content can't answer before you go live. A reranker with `rerankerMinAbsoluteScore` removes most unrelated chunks first; see [Rerank results](/how-to/rerank#drop-unrelated-results).
+
+Use `fallbackLanguages` when people read the search results directly, or when the prompt must stay short. For the prompt, citations and "I don't know" handling step by step, see the tutorial [Answer questions with an LLM](/tutorials/answer-questions-with-an-llm).
 
 ## Normalize text for lexical matching
 
@@ -319,6 +384,8 @@ This changes only the tsvector full-text leg. The `Bm25Fts` partial indexes have
 
 ## Related
 
+- [Search a multilingual help center](/tutorials/multilingual-help-center), a step-by-step tutorial
+- [Troubleshoot searches](/how-to/troubleshooting#language-fallback)
 - [Search Chinese, Japanese, Korean, and Thai text](/how-to/cjk-and-segmentation)
 - [Manage stop words and synonyms](/how-to/stop-words-and-synonyms)
 - [Languages reference](/reference/languages)

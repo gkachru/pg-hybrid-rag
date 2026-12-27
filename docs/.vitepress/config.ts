@@ -12,6 +12,7 @@ const tutorials = [
   { text: "Find related articles and duplicates", link: "/tutorials/related-and-duplicates" },
   { text: "Answer questions with an LLM", link: "/tutorials/answer-questions-with-an-llm" },
   { text: "Plug in another chunking library", link: "/tutorials/plug-in-a-chunking-library" },
+  { text: "Search a multilingual help center", link: "/tutorials/multilingual-help-center" },
 ];
 
 const howTo = [
@@ -53,6 +54,7 @@ const howTo = [
       { text: "Tune the vector index", link: "/how-to/tune-vector-index" },
       { text: "Add logging and tracing", link: "/how-to/observability" },
       { text: "Go to production", link: "/how-to/production-checklist" },
+      { text: "Troubleshoot searches", link: "/how-to/troubleshooting" },
     ],
   },
 ];

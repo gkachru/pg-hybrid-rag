@@ -11,6 +11,7 @@ at a time, and explains just enough to keep you moving. Follow them in order.
 | [Find related articles and duplicates](/tutorials/related-and-duplicates) | List related articles from stored embeddings, check a draft for duplicates before publishing, and scan the help center for duplicate pairs. | About 15 minutes |
 | [Answer questions with an LLM](/tutorials/answer-questions-with-an-llm) | Run a language model locally with LM Studio, answer questions from the search results with citations, and keep unrelated articles out of the prompt. | About 20 minutes, plus a model download |
 | [Plug in another chunking library](/tutorials/plug-in-a-chunking-library) | Index a document with Chonkie's `RecursiveChunker`, compare its chunks with the built-in `Chunker`, and check which one finds more answers. | About 15 minutes |
+| [Search a multilingual help center](/tutorials/multilingual-help-center) | Detect the language of a question, search that language first, fall back to others in order, and choose the score that counts as a match. | About 20 minutes |
 
 Every tutorial runs entirely on your machine with Docker or Podman, and the LLM tutorial also uses
 LM Studio. You don't need an API key.

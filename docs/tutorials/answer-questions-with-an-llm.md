@@ -371,6 +371,8 @@ docker compose down -v
 
 ## Next steps
 
+- If your content is in several languages:
+  [Send multilingual results to an LLM](/how-to/multilingual-search#send-multilingual-results-to-an-llm).
 - How the relative and absolute reranker cutoffs work, and how to choose them:
   [Rerank results](/how-to/rerank#drop-unrelated-results).
 - Every search option, including `minRelevance` and the reranking options:

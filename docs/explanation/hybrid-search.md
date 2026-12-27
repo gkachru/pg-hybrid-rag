@@ -32,7 +32,7 @@ Each leg returns at most `topK * candidateMultiplier` rows (10 with the defaults
 
 The FTS leg is pluggable through the `FtsStrategy` interface. The two bundled strategies behave differently in a way that matters for recall:
 
-- `TsvectorFts` builds a `tsquery` that requires every remaining query term (terms are joined with `&`, with synonym alternatives grouped by `|`). It is precise, and a long query can match nothing.
+- `TsvectorFts` builds a `tsquery` that requires every remaining query term (terms are joined with `&`, with synonym alternatives grouped by `|`). It is precise, but full questions usually match nothing, so in practice they are answered by the other two legs. See [When to use BM25](/how-to/bm25#when-to-use-it) for measurements.
 - `Bm25Fts` sends a flat list of terms that BM25 ranks with OR semantics, so a document that matches some of the terms still scores. It ranks by term frequency and rarity, but needs the `pg_textsearch` extension.
 
 ## Four representations of one chunk

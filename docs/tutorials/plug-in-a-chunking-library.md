@@ -328,6 +328,7 @@ Removed both copies of the call note.
 
 ## Clean up
 
+The next tutorial continues with this project, so keep the services running if you plan to do it.
 When you're finished with the project, stop the services and delete their data:
 
 ```bash
@@ -336,6 +337,8 @@ docker compose down -v
 
 ## Next steps
 
+- Continue with [Search a multilingual help center](/tutorials/multilingual-help-center), which
+  builds on this project.
 - Write a chunker of your own, for example one that splits Markdown at headings:
   [Chunk and index documents](/how-to/index-documents#use-your-own-chunker).
 - Token mode, overlap and the size guarantees of the built-in `Chunker`:

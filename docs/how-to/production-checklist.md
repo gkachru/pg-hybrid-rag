@@ -23,6 +23,9 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 - **Evaluation set.** A labeled query set exists, and you have a baseline to compare against after changes. See [Tune relevance](/how-to/tune-relevance#measure-recall-k-and-mrr).
 - **Reranking.** If you rerank, the provider has a timeout, so a slow service falls back to the fused results instead of holding the search open. See [Rerank results](/how-to/rerank#handle-reranker-failures).
 
+- **Language fallback.** If you use `fallbackLanguages`, `minMatch` and `fallbackMinMatch` were calibrated on your own content, including questions it can't answer. See [Set the thresholds](/how-to/multilingual-search#set-the-thresholds).
+- **Full questions.** If users ask full questions, you know that the default full-text leg rarely matches them, and you have compared it with BM25. See [When to use BM25](/how-to/bm25#when-to-use-it).
+
 ## Metadata
 
 - **Attribute limits.** The defaults (50 attributes, 20 values per attribute, 256 characters per string) fit your documents, or `attributeLimits` is set on the indexer. See [Filter search results by metadata](/how-to/filter-by-metadata).
@@ -34,12 +37,18 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 
 - **Embedder.** `OpenAiCompatibleEmbedder` defaults to a 30-second timeout and 2 retries. Lower the timeout for the search path if needed. See [Configure embeddings](/how-to/configure-embeddings).
 - **Filter model.** 10-second request timeout and 1 retry by default, bounded by the pipeline's 3-second `filterTimeoutMs`.
+- **Language detector.** Bounded by `languageDetectionTimeoutMs` (500 ms by default). It runs before the first search, so a slow detector delays every `language: "auto"` query.
+- **Query translator.** Bounded by `queryTranslationTimeoutMs` (500 ms by default) per fallback language. Many hosted language models are slower than that; set it from measured latency, or the translations are silently skipped. See [Translate the query](/how-to/multilingual-search#translate-the-query).
 - **Reranker and segmenter.** The library sets no timeout on your providers; set one in each.
 - **Search legs fail fast.** Any leg's error fails the whole search. Your caller decides whether to retry or show an error.
 
+## Data sent to other services
+
+- **Query text leaves your system** when the embedder, reranker, filter model, language detector or query translator is a hosted service. The embedder and reranker also receive document text. Check that each provider's retention terms and region fit your data policy.
+
 ## Observability
 
-- A `logger` is set on the pipeline and the indexer, a `tracer` on the pipeline, and you alert on reranker and filter-model warnings. See [Monitor searches](/how-to/observability).
+- A `logger` is set on the pipeline and the indexer, a `tracer` on the pipeline, and you alert on reranker, filter-model, language-detection and translation warnings. See [Monitor searches](/how-to/observability).
 
 ## Reindexing
 
@@ -50,6 +59,7 @@ Use this list before you put pg-hybrid-rag in front of users. Each item links to
 
 ## Related
 
+- [Troubleshoot searches](/how-to/troubleshooting)
 - [How-to guides](/how-to/)
 - [Tenancy and security](/explanation/tenancy-and-security)
 - [Indexes and performance](/explanation/indexes-and-performance)

@@ -42,3 +42,4 @@ have the basics working. If you're new to the library, start with the
 | [Tune the vector index](/how-to/tune-vector-index) | Trade recall against speed in the vector search. |
 | [Add logging and tracing](/how-to/observability) | Connect your logger and OpenTelemetry. |
 | [Go to production](/how-to/production-checklist) | Check your setup before launch. |
+| [Troubleshoot searches](/how-to/troubleshooting) | Find the cause of missing, wrong or unexpected results. |

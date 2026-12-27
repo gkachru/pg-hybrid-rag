@@ -157,13 +157,14 @@ The status values are explained in [Generate filters from the query](/how-to/aut
 
 ## What to watch
 
-- **Reranker fallbacks and filter-model errors.** Count the `warn` messages. A steady rate means a service is failing or timing out.
+- **Reranker fallbacks, and filter-model, translation and language-detection errors.** Count the `warn` messages. A steady rate means a service is failing or timing out.
 - **Leg candidate counts.** A leg disabled with a weight of `0` always reports `0`. Otherwise, if `vectorCandidates` is often `0`, `vectorMinScore` is probably too high for your embedding model; see [Tune relevance](/how-to/tune-relevance#calibrate-vectorminscore-for-your-embedder).
 - **Zero-result rate**, from the "Search returned 0 results" debug message or `resultCount` on the root span.
 - **Latency per span**, to see whether embedding, the database or reranking dominates.
 
 ## Related
 
+- [Troubleshoot searches](/how-to/troubleshooting)
 - [Rerank results](/how-to/rerank)
 - [Generate filters from the query](/how-to/auto-filter)
 - [Production checklist](/how-to/production-checklist)
