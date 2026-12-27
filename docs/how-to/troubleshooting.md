@@ -104,6 +104,24 @@ for (const step of fallback?.steps ?? []) {
 
 `not_requested` means no translator is configured, or the step is in the query's own language.
 
+## Saved pipelines and stores
+
+### An activated version has no effect
+
+- **The cache has not expired.** Other processes pick up an activation within `cacheTtlMs` (30 seconds by default). `factory.invalidate(tenantId, name)` clears the cache of the current process.
+- **The code holds an old pipeline.** An object returned by `load()` never changes. Call `load()` for each request.
+- **A connection's URL or key changed.** Built providers keep the old one until you restart or call `factory.invalidate()` with no arguments.
+- **The new version has another chunker.** It applies only to documents indexed after the change. Index the existing ones again.
+
+### New documents are missing after a switch to another store
+
+- **They were written to the previous store.** Load the indexer with `{ fresh: true }`, and index the affected documents again. See [Load, index and search](/how-to/saved-pipelines#_5-load-index-and-search).
+- **The store was filled before they were added.** Documents that change while you fill a new store must be written to both stores. See [Try a new model or chunker](/how-to/multiple-embedding-models#try-a-new-model-or-chunker).
+
+### Searches fail or find little after `adopt()`
+
+`adopt()` checks the dimensions only. If the embedder, prefixes, normalizer or segmenter you described differ from the ones that wrote the rows, queries and documents no longer match. Compare them with the code that indexed the documents.
+
 ## Error messages
 
 | Message | Cause and fix |
@@ -114,6 +132,18 @@ for (const step of fallback?.steps ?? []) {
 | `different vector dimensions 384 and 1024` | The embedding model doesn't match the column. The first number is the stored dimension. See [Change the embedding dimension](/how-to/configure-embeddings#change-the-embedding-dimension). |
 | `invalid input syntax for type uuid: "…"` | Tenant IDs must be UUIDs. If the value is empty, a row-level security setting is missing; see [What fails closed](/how-to/multi-tenancy-rls#what-fails-closed). |
 | `hybridSearch: 1 of 3 search legs failed (…)` | One leg's SQL failed, which fails the whole search. The text in parentheses names the leg and the database error. |
+
+Messages from saved pipelines and stores:
+
+| Message | Cause and fix |
+| --- | --- |
+| `No reranker named "…" is registered. Registered: …` | This process doesn't have that registration. Import your [shared registry](/how-to/saved-pipelines#_1-share-one-registry) in it. |
+| `Invalid pipeline config: search.reranker.options.model: …` | The text names each JSON path and problem. See [the config reference](/reference/pipeline-configs). |
+| `No active config "…" for tenant …` | `save()` creates an inactive version. Call `activate()`, and check the tenant and name. With row-level security, the connection must also have the tenant set. |
+| `Store "…": is still loading` | Fill the store, then call [`finalize()`](/how-to/multiple-embedding-models#_4-finalize). To test it earlier, load a version by number. |
+| `Store "…": does not exist` | The config names a store that was never created or adopted in this database. |
+| `Store "…": table is empty; load documents first or pass allowEmpty` | An IVFFlat index built on an empty table finds poor matches. Load documents before `finalize()`. |
+| `Store "…": cannot change …; create a new store` | The setting affects stored vectors or text. See [Change a store's settings](/how-to/multiple-embedding-models#change-a-store-s-settings). |
 
 For every error class, see [Errors](/reference/errors).
 

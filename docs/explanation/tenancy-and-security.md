@@ -4,7 +4,9 @@ This page explains how pg-hybrid-rag keeps tenants apart, what row-level securit
 
 ## A tenant id on everything
 
-Every library data table has a `tenant_id` column: `rag_documents`, `rag_stop_words`, `rag_synonyms` and `rag_metadata_registry`. Every search, indexing, loader and catalog query the library issues filters on it.
+Every table that holds tenant data has a `tenant_id` column: `rag_documents`, `rag_stop_words`, `rag_synonyms`, `rag_metadata_registry`, `rag_pipeline_configs` and the table of each [store](/how-to/multiple-embedding-models). Every search, indexing, loader, catalog and config query the library issues filters on it.
+
+The store registry, `rag_stores`, is the exception. It has no `tenant_id`, because all tenants share the stores. It holds each store's table name, dimensions and provider settings, including connection names, but no URLs, API keys or documents.
 
 The tenant is fixed at construction for the objects that act on behalf of one tenant. A `RagPipeline` or `RagIndexer` takes `tenantId` in its config, and every search or index call uses it. You cannot pass a different tenant per call by mistake, because there is no per-call tenant parameter. `PostgresRagDatabase` receives the tenant with each call, so one database adapter can serve many tenants. The caching loaders and the metadata catalog take the tenant as an argument and cache per tenant.
 

@@ -349,35 +349,22 @@ The first start downloads about 1 GB. When this command prints `200`, the rerank
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8081/health
 ```
 
-pg-hybrid-rag doesn't call reranking services itself. You give it a `RerankerProvider`: an object
-with a `rerank` method that sends the candidates to your service and returns them with new
-scores. Create `reranker.ts`:
+pg-hybrid-rag includes a client for this service, `TeiReranker` (version 0.8.0 or later). Create
+`reranker.ts`:
 
 <!-- no-check -->
 
 ```ts
-import type { RagResult, RerankerProvider } from "pg-hybrid-rag";
+import { TeiReranker } from "pg-hybrid-rag";
 
-export const reranker: RerankerProvider = {
-  async rerank(query, results, topN) {
-    const res = await fetch("http://localhost:8081/rerank", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, texts: results.map((r) => r.content), truncate: true }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`Reranker returned ${res.status}`);
-    // The service returns { index, score } for each text, where index points into `texts`.
-    const ranked = (await res.json()) as Array<{ index: number; score: number }>;
-    const scored: RagResult[] = [];
-    for (const r of ranked) {
-      const original = results[r.index];
-      if (original) scored.push({ ...original, score: r.score });
-    }
-    return scored.sort((a, b) => b.score - a.score).slice(0, topN);
-  },
-};
+export const reranker = new TeiReranker({
+  baseUrl: "http://localhost:8081",
+  timeoutMs: 10000, // the default is 5 seconds; a CPU can need longer
+});
 ```
+
+There are clients for other services too, and you can write your own; see
+[Rerank results](/how-to/rerank).
 
 In `evaluate.ts`, import the reranker and pass it to the pipeline:
 

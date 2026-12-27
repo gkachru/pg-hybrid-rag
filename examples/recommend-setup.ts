@@ -49,7 +49,8 @@ for (const lang of LANGUAGES) {
 // await pipeline.search(query, { language: "ar", vectorMinScore: rec.vectorMinScore,
 //   keywordMinScore: rec.keywordMinScore });
 //
-// NOTE: `dimensions` is a per-DATABASE choice — every tenant in one database shares the single
-// rag_documents.embedding vector(N) column, so mixing a 384-dim and a 1024-dim model requires
-// separate databases. See README → "Recommended setup per language".
-console.log("\nSee README → 'Recommended setup per language' for how each field maps to wiring.");
+// NOTE: `dimensions` is fixed per documents TABLE: all tenants sharing rag_documents share one
+// vector(N) column. A model with other dimensions gets its own table through a store
+// (`StoreManager`; see docs/how-to/multiple-embedding-models.md and examples/create-store.ts).
+// More: docs/how-to/configure-embeddings.md and docs/how-to/tune-relevance.md.
+console.log("\nSee docs/how-to/configure-embeddings.md and docs/how-to/tune-relevance.md.");

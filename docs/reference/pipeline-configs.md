@@ -127,7 +127,7 @@ A `ProviderDefinition` has:
 |---|---|
 | `parse(options)` | Validates options and returns them. Throws an `Error` naming the bad option. |
 | `check(options, { segmenter })` | Optional. Rules that depend on the store (`segmenter` is `true` when it has one). Runs on save, activate and load. Throws naming the option. |
-| `create(options, ctx)` | Returns the provider, or a promise of it. `ctx` is `{ connection?, segmenter?, logger? }`. |
+| `create(options, ctx)` | Returns the provider, or a promise of it. `ctx` is a `ProviderContext`: `{ connection?, segmenter?, logger? }`. |
 | `dataOptions` | Options that affect stored data. When omitted, all of them do. |
 | `requiresConnection` | `true` when a ref must name a connection. |
 | `requiresFeature` | Optional. A database feature (`rls`, `forceRls`, `cjk`, `bm25` or `vectorchord`) without which a config using this provider cannot be activated. |
@@ -141,6 +141,8 @@ declare const eld: EldLike;
 const registry = createDefaultRegistry();
 registry.register("languageDetector", "eld", eldDefinition(eld));
 ```
+
+For a definition written from scratch, see [Register your own provider](/how-to/saved-pipelines#register-your-own-provider).
 
 ## PipelineConfigStore
 

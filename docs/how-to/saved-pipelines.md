@@ -177,6 +177,38 @@ if (previous) await configs.activate(tenantId, "help-center", previous.version);
 
 Activating a version does not re-index anything. A new chunker applies only to documents indexed after the change. To compare chunkers on the same articles, use [two stores](/how-to/multiple-embedding-models#try-a-new-model-or-chunker).
 
+## Register your own provider
+
+A provider needs a definition when it takes a function or a package from your application, or when the library has no client for it. This one adds a chunker that starts each chunk with the article's title, which a JSON config can't express on its own:
+
+```ts
+import { Chunker, createDefaultRegistry, type ProviderDefinition } from "pg-hybrid-rag";
+
+const titledChunker: ProviderDefinition<"chunker", { tokenLimit: number }> = {
+  // Runs on save, activate and load. Reject what you don't know, so typing errors surface early.
+  parse({ tokenLimit = 512, ...rest }) {
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new Error(`unknown option "${unknown[0]}"`);
+    if (typeof tokenLimit !== "number" || !Number.isInteger(tokenLimit) || tokenLimit < 150) {
+      throw new Error('option "tokenLimit" must be an integer of at least 150');
+    }
+    return { tokenLimit };
+  },
+  create: ({ tokenLimit }) =>
+    new Chunker({
+      tokenLimit,
+      prefixFn: (metadata) => (metadata.title ? `[${metadata.title}]` : undefined),
+    }),
+};
+
+export const registry = createDefaultRegistry();
+registry.register("chunker", "titled", titledChunker);
+```
+
+A config then selects it with `"chunker": { "type": "titled", "options": { "tokenLimit": 256 } }`, and you pass the title when you index: `indexText("article", id, text, { language: "en", metadata: { title } })`.
+
+`create` receives a second argument, a `ProviderContext`, with the resolved `connection` (URL and API key), the store's `segmenter` and the `logger`, each only when there is one. For a provider that calls a service, set `requiresConnection: true` and read `connection` there, so that the URL and key never enter the config. In a definition for an embedder, normalizer or segmenter, use `dataOptions` to list the options that change stored data. The [reference](/reference/pipeline-configs#providerregistry) describes every member.
+
 ## Related
 
 - [Use several embedding models](/how-to/multiple-embedding-models)

@@ -31,6 +31,11 @@ Messages the library logs:
 | `debug` | Search returned 0 results | `RagPipeline` | `tenantId`, `query` |
 | `debug` | Search completed | `RagPipeline` | `tenantId`, `resultCount`, `vectorCandidates`, `keywordCandidates`, `ftsCandidates`, `rerankerApplied`, `rerankInputCount`, `stopWordsApplied`, `synonymsApplied` |
 | `info` | Documents indexed | `RagIndexer` | `tenantId`, `sourceType`, `sourceId`, `chunks` |
+| `warn` | Stop words are not normalized: the normalizer is async | `PipelineFactory`, once | none |
+| `info` | Store registered | `StoreManager` | `store`, `table` |
+| `info` | Building store vector index | `StoreManager` | `store`, `rows` (an estimate) |
+
+With [saved pipelines](/how-to/saved-pipelines), pass the `logger` and `tracer` to `PipelineFactory`; it hands them to the pipelines and indexers it builds. `StoreManager` takes its own `logger`.
 
 The `query` field on "Search returned 0 results" is the processed query text. If queries can contain personal data, redact it in your logger or leave `debug` unset.
 
