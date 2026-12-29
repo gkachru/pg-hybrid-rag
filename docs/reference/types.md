@@ -17,7 +17,7 @@ One search result, as returned by `RagPipeline.search` and passed to a `Reranker
 | `content` | `string` | The chunk text as indexed (raw, not normalized). |
 | `sourceType` | `string` | Source type given at index time. |
 | `sourceId` | `string \| null` | Source ID given at index time. |
-| `score` | `number` | Fusion score (RRF or linear), or the reranker's score when reranking ran. Comparable only within one result list. |
+| `score` | `number` | Fusion score (RRF or linear), or the reranker's score when reranking ran. Comparable only within one result list. With `rerankVectorGap`, results that were not reranked keep their fusion score, so only the order compares them with the others. |
 | `metadata` | `Record<string, string>` | The chunk's metadata, parsed from the stored JSON. `{}` when the stored value is missing or not a JSON object. |
 | `attributes` | `AttributeOutput[]` | Typed attributes of the source. `[]` when there are none. |
 | `chunkIndex` | `string` (optional) | Chunk position within its source, as text. Absent on results from a custom `RagDatabase` that does not return it. |

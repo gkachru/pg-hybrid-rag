@@ -92,7 +92,7 @@ for (const step of fallback?.steps ?? []) {
 
 - **The step for that language is missing or searched other codes.** Check `steps[].languages`. A base code such as `pt` doesn't cover an unlisted variant such as `pt-BR`; list both.
 - **The score is just below the threshold.** Compare `topScores` with your thresholds. Correct matches get much lower reranker scores across languages, so set `fallbackMinMatch.reranker` lower than `minMatch.reranker` when you don't translate.
-- **`topScores.reranker` is missing.** Reranking was off or failed, so `vector` and `keyword` decided.
+- **`topScores.reranker` is missing.** Reranking was off or failed, or `rerankVectorGap` left one close candidate and no `reranker` threshold was set. `vector` and `keyword` decided.
 - **Only the full-text leg found it.** Full-text hits never count as a match, because their scores have no fixed scale.
 
 ### Translations are never used

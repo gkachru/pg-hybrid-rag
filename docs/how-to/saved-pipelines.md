@@ -54,6 +54,20 @@ The name comes from a stored config, so look it up in an allow-list. Don't pass 
 
 A connection name must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. `baseUrl` must be an `http` or `https` URL without a user name or password; put the credential in `apiKey`.
 
+To split reranking between several llama.cpp servers that run the same model, list the extra ones in `replicaUrls`. They share the connection's `apiKey`. The saved config doesn't change: its reranker has the type `llama-cpp` and names the connection. Other built-in provider types refuse a connection with `replicaUrls`.
+
+```ts
+import type { ConnectionSource } from "pg-hybrid-rag";
+
+const withReplicas: ConnectionSource = {
+  "cpu-rerank": {
+    baseUrl: "http://localhost:8083/v1",
+    replicaUrls: ["http://localhost:8084/v1"],
+    apiKey: "change-me",
+  },
+};
+```
+
 A built provider keeps the connection it was created with. After you change the URL or key behind a name, restart or call `factory.invalidate()` with no arguments.
 
 ## 3. Register a store

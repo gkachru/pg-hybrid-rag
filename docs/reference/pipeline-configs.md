@@ -63,6 +63,7 @@ A `ProviderRef` is `{ type: string; connection?: string; options?: Record<string
 | `vectorMinScore` | -1 to 1 |
 | `keywordMinScore`, `minRelevance`, `rerankerMinRelativeScore` | 0 to 1 |
 | `vectorWeight`, `keywordWeight`, `ftsWeight`, `rrfK` | 0 or more |
+| `rerankVectorGap` | 0 or more |
 | `rerankerMinAbsoluteScore` | Finite number |
 | `fusion` | `"rrf"`, `"linear"` |
 | `fusionNormalizer` | `"minmax"`, `"l2"` |
@@ -104,7 +105,7 @@ These apply to saved configs and store definitions. Classes you construct in cod
 | `queryTranslator` | `openai-compatible` | **`model`**, `maxTokens`, `systemPrompt` | Yes |
 | `languageDetector` | none built in | Register `eld` with `eldDefinition(eld)`: **`languages`** (non-empty `string[]`) | No |
 
-Built-in providers reject `apiKey` and `baseUrl` in `options`; put them on a connection. They also reject unknown options.
+Built-in providers reject `apiKey`, `baseUrl` and `replicaUrls` in `options`; put them on a connection. They also reject unknown options. `llama-cpp` splits each search's candidates between the connection's `baseUrl` and `replicaUrls`.
 
 When the store has a segmenter, the built-in chunker works in token-limit mode (`tokenLimit` default 512) and `chunkSize` is not allowed.
 
@@ -130,6 +131,7 @@ A `ProviderDefinition` has:
 | `create(options, ctx)` | Returns the provider, or a promise of it. `ctx` is a `ProviderContext`: `{ connection?, segmenter?, logger? }`. |
 | `dataOptions` | Options that affect stored data. When omitted, all of them do. |
 | `requiresConnection` | `true` when a ref must name a connection. |
+| `supportsReplicas` | Optional. `true` when the provider uses the connection's `replicaUrls`. Otherwise a connection with a non-empty list is refused. |
 | `requiresFeature` | Optional. A database feature (`rls`, `forceRls`, `cjk`, `bm25` or `vectorchord`) without which a config using this provider cannot be activated. |
 
 ```ts
@@ -211,7 +213,7 @@ invalidate(tenantId?: string, name?: string): void
 |---|---|---|
 | `registry` | required | Provider registry. |
 | `txProvider` | required | A provider, or `(tenantId) => provider` (needed with RLS). |
-| `connections` | none | `Record<string, { baseUrl, apiKey? }>`, or `(name) => Connection \| Promise<Connection>`. A function must allow only known names. `baseUrl` must be `http` or `https` without a user name or password. |
+| `connections` | none | `Record<string, { baseUrl, replicaUrls?, apiKey? }>`, or `(name) => Connection \| Promise<Connection>`. A function must allow only known names. `baseUrl` and each of `replicaUrls` must be `http` or `https` without a user name or password. `replicaUrls` works only with provider types that support it (built in: `llama-cpp`). |
 | `manageTransaction` | `true` | `false` when the provider already opens a transaction. |
 | `cacheTtlMs` | `30000` | Lifetime of the cached active version and store rows. |
 | `logger`, `tracer` | none | Passed to the pipeline; `logger` also to the indexer and providers. |
@@ -243,7 +245,7 @@ The factory takes the embedder, normalizer, segmenter, table and dimensions from
 |---|---|
 | `ConfigNotFoundError` | No active version, or no such version |
 | `StoreError` | The store does not exist, or is `loading` and no version was given |
-| `ConfigValidationError` | The saved config is invalid (it is validated again when its pipeline is first built), or a connection is unknown, cannot be resolved, or has a `baseUrl` or `apiKey` that is not accepted |
+| `ConfigValidationError` | The saved config is invalid (it is validated again when its pipeline is first built), or a connection is unknown, cannot be resolved, or has a `baseUrl`, `replicaUrls` or `apiKey` that is not accepted |
 | `UnknownProviderError` | A ref names a type this registry does not have |
 
 ### Caching and invalidate()

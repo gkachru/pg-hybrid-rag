@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { buildProviders } from "../src/config/buildProviders.js";
 import { PipelineFactory, type PipelineFactoryConfig } from "../src/config/PipelineFactory.js";
-import { ProviderRegistry } from "../src/config/registry.js";
+import { createDefaultRegistry, ProviderRegistry } from "../src/config/registry.js";
 import type {
   PipelineConfig,
   ProviderContext,
@@ -14,6 +14,7 @@ import { ConfigNotFoundError, ConfigValidationError, StoreError } from "../src/e
 import type { TransactionProvider } from "../src/interfaces.js";
 import { AttributeValidationError } from "../src/metadata/attributes.js";
 import { FilterValidationError } from "../src/metadata/filterSchema.js";
+import type { RagResult } from "../src/types.js";
 
 const segmenter = () => ({
   segment: (t: string) => t,
@@ -653,6 +654,56 @@ describe("connections", () => {
         build.create("embedder", { type: "x", connection: "gpu" }, "p"),
       ).resolves.toBeDefined();
     }
+  });
+
+  it("spreads a llama-cpp reranker over baseUrl and replicaUrls", async () => {
+    const realFetch = globalThis.fetch;
+    const urls: string[] = [];
+    const keys = new Set<string>();
+    globalThis.fetch = (async (
+      url: string,
+      init: { body: string; headers: Record<string, string> },
+    ) => {
+      urls.push(url);
+      keys.add(init.headers.Authorization);
+      const { documents } = JSON.parse(init.body) as { documents: string[] };
+      const results = documents.map((d, index) => ({ index, relevance_score: Number(d) }));
+      return new Response(JSON.stringify({ results }));
+    }) as unknown as typeof fetch;
+    try {
+      const cpu = { baseUrl: "http://one/v1", replicaUrls: ["http://two/v1"], apiKey: "k" };
+      const build = buildProviders({ registry: createDefaultRegistry(), connections: { cpu } });
+      const ref = { type: "llama-cpp", connection: "cpu" };
+      const reranker = await build.create("reranker", ref, "search.reranker");
+      const docs = ["1", "2", "3"].map((content) => ({ content }) as RagResult);
+      const out = await reranker.rerank("q", docs, 3);
+      expect(out.map((r) => r.content)).toEqual(["3", "2", "1"]);
+      expect(urls.sort()).toEqual(["http://one/v1/rerank", "http://two/v1/rerank"]);
+      expect([...keys]).toEqual(["Bearer k"]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("refuses replicaUrls that are malformed or that the provider cannot use", async () => {
+    const baseUrl = "https://gpu";
+    const sparse = Object.assign(new Array(2), { 1: "https://b" });
+    for (const replicaUrls of [
+      "https://b",
+      [7],
+      sparse,
+      null,
+      ["https://b", "http://u:FAKEKEY-p@c"],
+    ]) {
+      const message = await fails({ baseUrl, replicaUrls });
+      expect(message).toContain("replicaUrls must be an array");
+      expect(message).not.toContain("FAKEKEY");
+    }
+    expect(await fails({ baseUrl, replicaUrls: ["https://b"] })).toContain("not supported");
+    const build = buildProviders({ registry, connections: { gpu: { baseUrl, replicaUrls: [] } } });
+    await expect(
+      build.create("embedder", { type: "x", connection: "gpu" }, "p"),
+    ).resolves.toBeDefined();
   });
 
   it("refuses a bad base URL or key without repeating it", async () => {

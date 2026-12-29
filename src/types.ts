@@ -143,6 +143,16 @@ export interface RagSearchOptions {
    */
   rerankCandidates?: number;
   /**
+   * Rerank only candidates whose vector score (cosine) is within this distance of the best
+   * candidate's, e.g. 0.075. The others, including those only the keyword or FTS leg found, follow
+   * the reranked results in fused order with their fused `score`. With a single close candidate the
+   * reranker is not called. Default: unset (rerank every candidate). `null` does the same and
+   * overrides a gap saved in the pipeline's search defaults.
+   * With `rerankerMinAbsoluteScore` or a `reranker` match threshold, the reranker always runs and
+   * candidates it did not score are dropped. No effect when no candidate has a vector score.
+   */
+  rerankVectorGap?: number | null;
+  /**
    * Relative reranker cutoff: drop results scoring below this fraction of the top reranked
    * score (default: 0.01). Model-agnostic — keys off the gap between relevant and unrelated
    * results rather than an absolute scale, so it works across rerankers. Set to 0 to disable.

@@ -64,7 +64,11 @@ export interface ProviderBuilder {
 export function buildProviders(options: BuildProvidersOptions): ProviderBuilder {
   const cache = new PromiseCache<unknown>(Number.POSITIVE_INFINITY, options.pendingMs);
 
-  async function connect(name: string, path: string): Promise<Connection> {
+  async function connect(
+    name: string,
+    path: string,
+    supportsReplicas: boolean,
+  ): Promise<Connection> {
     const fail = (message: string) =>
       new ConfigValidationError([{ path: `${path}.connection`, message }]);
     // Checked again here: store rows and rows written by hand did not pass `validateConfig`.
@@ -83,8 +87,18 @@ export function buildProviders(options: BuildProvidersOptions): ProviderBuilder 
     }
     if (!connection) throw fail(`unknown connection "${name}"`);
     // No values in these messages: a base URL or key is a secret.
-    const { baseUrl, apiKey } = connection;
+    const { baseUrl, replicaUrls, apiKey } = connection;
     if (!isServiceUrl(baseUrl)) throw fail("baseUrl must be an http(s) URL without credentials");
+    if (replicaUrls !== undefined) {
+      // Spread, because `every` skips the holes of a sparse array.
+      if (!Array.isArray(replicaUrls) || ![...replicaUrls].every(isServiceUrl)) {
+        throw fail("replicaUrls must be an array of http(s) URLs without credentials");
+      }
+      // Refused rather than ignored: the extra servers would sit idle without a sign.
+      if (replicaUrls.length > 0 && !supportsReplicas) {
+        throw fail("replicaUrls is not supported by this provider type");
+      }
+    }
     if (apiKey !== undefined && !(typeof apiKey === "string" && isHeaderKey(apiKey))) {
       throw fail("apiKey must be a string that is valid in a header");
     }
@@ -99,7 +113,9 @@ export function buildProviders(options: BuildProvidersOptions): ProviderBuilder 
   ): Promise<ProviderMap[K]> {
     const definition = options.registry.get(kind, ref.type);
     const ctx: ProviderContext = {};
-    if (ref.connection !== undefined) ctx.connection = await connect(ref.connection, path);
+    if (ref.connection !== undefined) {
+      ctx.connection = await connect(ref.connection, path, definition.supportsReplicas === true);
+    }
     if (segmenter) ctx.segmenter = segmenter.instance;
     if (options.logger) ctx.logger = options.logger;
     // A copy: `ref` is a cached row, and a custom parse may change what it is given.

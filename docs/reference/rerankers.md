@@ -18,7 +18,7 @@ const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `baseUrl` | `string` | required | The request goes to `<baseUrl>/rerank`. Must be an `http` or `https` URL without a user name or password; otherwise the call throws, without printing the URL. |
+| `baseUrl` | `string` | required | The request goes to `<baseUrl>/rerank`. Must be an `http` or `https` URL without a user name or password; otherwise the call throws, without printing the URL. `LlamaCppReranker` also accepts a non-empty array of URLs. |
 | `apiKey` | `string` | none | Sent as `Authorization: Bearer <apiKey>`. |
 | `model` | `string` | required for `CohereCompatibleReranker` | Optional for `LlamaCppReranker`, for a server that hosts several models. `TeiReranker` has no such option. |
 | `normalizeScores` | `boolean` | `true` | `LlamaCppReranker` only: convert raw scores to 0 to 1 with the sigmoid. Set `false` for models whose scores llama.cpp already normalizes, such as Qwen3 rerankers. |
@@ -37,7 +37,9 @@ const pipeline = new RagPipeline({ tenantId, db, embedder, reranker });
 
 `rerank(query, results, topN)` returns the inputs with `score` replaced by the service's score (converted as above by `LlamaCppReranker`), best first, cut to `topN`. Inputs the service does not score are left out. An empty input returns `[]` without a request.
 
-`TeiReranker` sends more than `batchSize` results as parallel requests and ranks all scores together. If any request fails, the call fails.
+`TeiReranker` sends more than `batchSize` results as parallel requests and ranks all scores together. If any request fails, the call fails and the other requests are aborted.
+
+With an array of URLs, `LlamaCppReranker` splits the results evenly between the servers, sends one request to each in parallel and ranks all scores together. The servers must run the same model, and they share `apiKey`. Failures work as for `TeiReranker`.
 
 ## Errors
 

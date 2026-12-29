@@ -32,6 +32,7 @@ import {
 } from "./metadata/filterSchema.js";
 import { findNearDuplicates } from "./nearDuplicates.js";
 import { stripTrailingPunctuation } from "./punctuation.js";
+import { assertRerankVectorGap, splitByVectorGap } from "./rerankGap.js";
 import { restoreLegStats } from "./rerankPutBack.js";
 import { applyRRF } from "./rrf.js";
 import { copySearchDefaults, mergeSearchOptions } from "./searchDefaults.js";
@@ -81,6 +82,7 @@ export const DEFAULTS = {
   | "language"
   | "normalizer"
   | "rerankCandidates"
+  | "rerankVectorGap"
   | "filter"
   | "fallbackLanguages"
   | "minMatch"
@@ -346,6 +348,7 @@ export class RagPipeline {
 
         // Fail fast, before any embedding/DB work, on fallback options that contradict each other.
         const useFallback = assertLanguageFallbackOptions(opts, this.languageDetector != null);
+        assertRerankVectorGap(opts.rerankVectorGap);
 
         // Resolve the query language for FTS stemming + keyword/BM25 scoping. Use the explicit
         // option, else infer it from a single-entry `languages` filter (so "search only Spanish
@@ -806,19 +809,34 @@ export class RagPipeline {
     if (topKeyword !== undefined) topScores.keyword = topKeyword;
 
     // Cross-encoder reranking: reorder by joint query-document relevance
-    span.setAttribute("rerankerApplied", shouldRerank);
+    const { close, rest } = splitByVectorGap(filtered, shouldRerank ? opts.rerankVectorGap : null);
+    // An unscored candidate cannot clear a floor in reranker units, so with one of those the
+    // reranker always runs and the candidates outside the gap are dropped.
+    const needsRerankerScore =
+      opts.rerankerMinAbsoluteScore > 0 || thresholds?.reranker !== undefined;
+    // One close candidate is clearly ahead on vector score: there is nothing to reorder.
+    const gapSkipsRerank =
+      shouldRerank &&
+      opts.rerankVectorGap != null &&
+      close.length === 1 &&
+      close[0].legScores?.vector !== undefined &&
+      !needsRerankerScore;
+    const rerankerApplied = shouldRerank && !gapSkipsRerank;
+    span.setAttribute("rerankerApplied", rerankerApplied);
 
     let rerankInputCount = 0;
-    if (shouldRerank && filtered.length > 0) {
-      rerankInputCount = filtered.length;
+    if (gapSkipsRerank) {
+      filtered = [...close, ...rest].slice(0, opts.topK);
+    } else if (shouldRerank && filtered.length > 0) {
+      rerankInputCount = close.length;
       filtered = await this.tracer.startActiveSpan("rag.rerank", async (rerankSpan) => {
         try {
-          rerankSpan.setAttribute("inputCount", filtered.length);
+          rerankSpan.setAttribute("inputCount", close.length);
           // Rerankers return fresh objects without per-leg stats: restore them from the
           // fused candidates so legScores/legRanks survive reranking.
           const reranked = restoreLegStats(
-            (await this.reranker?.rerank(naturalQuery, filtered, opts.topK)) ?? filtered,
-            filtered,
+            (await this.reranker?.rerank(naturalQuery, close, opts.topK)) ?? close,
+            close,
           );
 
           // Two independent floors; a result must clear both active ones.
@@ -846,13 +864,18 @@ export class RagPipeline {
           const matchThreshold = thresholds?.reranker ?? Number.NEGATIVE_INFINITY;
           // Order by reranker score and cap at topK: a reranker may ignore topN, and the
           // input here can hold up to max(topK, rerankCandidates) results.
-          const result = reranked
+          const kept = reranked
             .filter(
               (r) =>
                 r.score >= relThreshold && r.score >= absThreshold && r.score >= matchThreshold,
             )
-            .sort((a, b) => b.score - a.score)
-            .slice(0, opts.topK);
+            .sort((a, b) => b.score - a.score);
+          // A reranker that kept nothing found the close candidates irrelevant: the rest are not
+          // an answer either.
+          const result = (kept.length > 0 && !needsRerankerScore ? [...kept, ...rest] : kept).slice(
+            0,
+            opts.topK,
+          );
           rerankSpan.setAttribute("outputCount", result.length);
           return result;
         } catch (err) {
@@ -889,7 +912,7 @@ export class RagPipeline {
         vectorCandidates: results.vectorRows.length,
         keywordCandidates: results.keywordRows.length,
         ftsCandidates: results.ftsRows.length,
-        rerankerApplied: shouldRerank,
+        rerankerApplied,
         rerankInputCount,
         stopWordsApplied,
         synonymsApplied: synonymLookup.size > 0,

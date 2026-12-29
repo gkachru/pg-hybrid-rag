@@ -25,7 +25,7 @@ describe("parseOptions", () => {
   });
 
   it("test_connection_hint", () => {
-    for (const key of ["apiKey", "baseUrl"]) {
+    for (const key of ["apiKey", "baseUrl", "replicaUrls"]) {
       expect(() => parseOptions({ [key]: "x" }, {})).toThrow("connection");
     }
   });

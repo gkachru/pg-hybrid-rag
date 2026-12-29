@@ -113,6 +113,7 @@ describe("validateConfig: valid configs", () => {
           fallbackMinMatch: { vector: 0.45 },
           rerank: true,
           rerankCandidates: 30,
+          rerankVectorGap: 0.075,
           rerankerMinRelativeScore: 0.01,
           rerankerMinAbsoluteScore: -3,
         },
@@ -364,6 +365,7 @@ describe("validateConfig: problems", () => {
       fallbackMinMatch: 1,
       rerank: "true",
       rerankCandidates: 0,
+      rerankVectorGap: -0.1,
       rerankerMinRelativeScore: 1.1,
       rerankerMinAbsoluteScore: Number.POSITIVE_INFINITY,
     };

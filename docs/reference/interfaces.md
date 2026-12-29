@@ -290,7 +290,7 @@ Called by `RagPipeline` when `rerank: true` and a reranker is configured.
 | Argument | Value passed by the pipeline |
 |----------|------------------------------|
 | `query` | The same natural-language query that was embedded (stop words kept). |
-| `results` | Fused candidates: up to `max(topK, rerankCandidates)` when `rerankCandidates` is set, else up to `topK`, after `minRelevance`. |
+| `results` | Fused candidates: up to `max(topK, rerankCandidates)` when `rerankCandidates` is set, else up to `topK`, after `minRelevance`. With `rerankVectorGap`, only the close ones. |
 | `topN` | `topK`. |
 
 Return results with `score` set to the reranker's relevance score. The pipeline drops results below `rerankerMinRelativeScore` or `rerankerMinAbsoluteScore`, sorts the rest by `score` descending and keeps the first `topN`, so a reranker that ignores `topN` or returns results unsorted still yields at most `topK` results, best first. If `rerank` throws, the pipeline logs a warning and returns the first `topK` fused results. See [Rerank results](/how-to/rerank).

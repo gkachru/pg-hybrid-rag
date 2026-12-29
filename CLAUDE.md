@@ -105,7 +105,7 @@ Three-way hybrid search fused via RRF:
 | `src/metadata/compileFilter.ts` | Compiles a validated filter to parameterized SQL (GIN-friendly `@>` containment where possible) |
 | `src/metadata/briefing.ts` | Renders the tenant catalog into a bounded prompt briefing for the filter model |
 | `src/adapters/CachingMetadataCatalog.ts` | Per-tenant catalog (observed + registered keys), TTL cache, `register`/`unregister`/`describe` |
-| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts`, `LlamaCppReranker.ts` | Fetch-based `RerankerProvider`s (shared request logic in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 8, as servers often cap requests at 8); llama.cpp returns raw logits for bge-style models, so `LlamaCppReranker` applies the sigmoid (`normalizeScores: false` for Qwen3, which the server already normalizes) |
+| `src/adapters/CohereCompatibleReranker.ts`, `TeiReranker.ts`, `LlamaCppReranker.ts` | Fetch-based `RerankerProvider`s (shared request logic in `rerankHttp.ts`); TEI sends parallel batches of `batchSize` (default 8, as servers often cap requests at 8); llama.cpp returns raw logits for bge-style models, so `LlamaCppReranker` applies the sigmoid (`normalizeScores: false` for Qwen3, which the server already normalizes); it splits candidates between servers when `baseUrl` is an array |
 | `src/adapters/httpClient.ts` | Shared by all HTTP adapters: timeout, retry, capped response bodies, errors without key/URL/`cause` |
 | `src/adapters/tableName.ts` | `rag_documents` defaults, `StoreTable`, `assertIdentifier` (required before any table/index name is inlined) |
 | `src/config/registry.ts`, `definitions.ts`, `parseOptions.ts` | Provider registry, built-in definitions (reject `apiKey`/`baseUrl` in options), option parsing |
@@ -123,6 +123,7 @@ Three-way hybrid search fused via RRF:
 | `sql/024_tenant_created_index.sql` | `(tenant_id, created_at, id)` btree for export with no `sourceTypes`; same CONCURRENTLY note |
 | `src/vectorQueries.ts` | `searchByVector` / `similarTo` over `RagDatabase.vectorSearch` (cosine score, `vectorMinScore` default 0, reference modes all/mean/first; "all" scans at most `MAX_REFERENCE_CHUNKS` = 20 chunks in chunk-index order, module-internal in `vectorRefSql.ts`) |
 | `src/nearDuplicates.ts` | `findNearDuplicates`: one best chunk per source at or above a threshold |
+| `src/rerankGap.ts` | `rerankVectorGap`: validation and the split into candidates close to the best vector score (reranked) and the rest (appended in fused order) |
 | `src/rerankPutBack.ts` | `restoreLegStats`: copies `legScores`/`legRanks` back onto reranked results by `(sourceType, sourceId, chunkIndex)` |
 | `src/legStats.ts` | Per-leg score/rank collection used by RRF and linear fusion (`RagResult.legScores`/`legRanks`) |
 | `src/RagExporter.ts`, `src/exportCursor.ts` | Keyset-paginated embedding export; cursor tied to its window (`InvalidCursorError` otherwise) |

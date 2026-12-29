@@ -382,3 +382,105 @@ describe("LlamaCppReranker scores", () => {
     expect(out.map((r) => r.content)).toEqual(["a", "b"]);
   });
 });
+
+describe("LlamaCppReranker with several servers", () => {
+  const logits: Record<string, number> = { a: -2, b: 3, c: 40, d: 50, e: 0 };
+  const five = Object.keys(logits).map(result);
+  const urls = ["http://one", "http://two"];
+
+  /** Each server scores the documents it was sent; `failing` answers 500. */
+  function installServers(failing?: string) {
+    const calls: Array<{ url: string; documents: string[]; auth?: string }> = [];
+    globalThis.fetch = mock(async (url: string, init: RequestInit) => {
+      const { documents } = JSON.parse(init.body as string) as { documents: string[] };
+      calls.push({
+        url,
+        documents,
+        auth: (init.headers as Record<string, string>).Authorization,
+      });
+      if (failing && url.startsWith(failing)) return new Response("nope", { status: 500 });
+      const results = documents.map((d, index) => ({ index, relevance_score: logits[d] }));
+      return new Response(JSON.stringify({ results }));
+    }) as unknown as typeof fetch;
+    return calls;
+  }
+
+  it("splits the candidates evenly and ranks all scores together", async () => {
+    const calls = installServers();
+    const reranker = new LlamaCppReranker({ ...base, baseUrl: urls, apiKey: "k" });
+    const out = await reranker.rerank("q", five, 4);
+    expect(calls).toEqual([
+      { url: "http://one/rerank", documents: ["a", "b", "c"], auth: "Bearer k" },
+      { url: "http://two/rerank", documents: ["d", "e"], auth: "Bearer k" },
+    ]);
+    // d and c both round to 1, so this also checks that raw scores decide the order.
+    expect(out.map((r) => r.content)).toEqual(["d", "c", "b", "e"]);
+    expect(out[3].score).toBe(0.5);
+  });
+
+  it("does not call a server that has nothing to score", async () => {
+    const calls = installServers();
+    await new LlamaCppReranker({ ...base, baseUrl: urls }).rerank("q", five.slice(0, 1), 5);
+    expect(calls.map((c) => c.url)).toEqual(["http://one/rerank"]);
+  });
+
+  it("fails the whole call when one server fails", async () => {
+    installServers("http://two");
+    const reranker = new LlamaCppReranker({ ...base, baseUrl: urls, maxRetries: 0 });
+    await expect(reranker.rerank("q", five, 5)).rejects.toThrow(RerankerApiError);
+  });
+
+  it("keeps the input order on ties, as with one server", async () => {
+    installFetch(json({ results: [0, 1].map((index) => ({ index, relevance_score: 1 })) }));
+    const four = ["a", "b", "c", "d"].map(result);
+    const out = await new LlamaCppReranker({ ...base, baseUrl: urls }).rerank("q", four, 3);
+    expect(out.map((r) => r.content)).toEqual(["a", "b", "c"]);
+  });
+
+  it("is not affected by later changes to the caller's array", async () => {
+    const calls = installServers();
+    const mine = [...urls];
+    const reranker = new LlamaCppReranker({ ...base, baseUrl: mine });
+    mine.length = 0;
+    await reranker.rerank("q", five, 5);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("rejects an empty list and hides the URLs", () => {
+    expect(() => new LlamaCppReranker({ ...base, baseUrl: [] })).toThrow("at least one server");
+    const reranker = new LlamaCppReranker({ baseUrl: urls });
+    expect(`${inspect(reranker, { depth: 8 })}${JSON.stringify(reranker)}`).not.toContain("one");
+  });
+});
+
+describe("split rerank requests", () => {
+  const splitters = {
+    LlamaCppReranker: () =>
+      new LlamaCppReranker({ baseUrl: ["http://bad", "http://slow"], retryBaseDelayMs: 1 }),
+    TeiReranker: () =>
+      new TeiReranker({ baseUrl: "http://one", batchSize: 2, retryBaseDelayMs: 1 }),
+  };
+  for (const [name, make] of Object.entries(splitters)) {
+    it(`${name} aborts the other requests, without retries, when one fails`, async () => {
+      let calls = 0;
+      let aborted = 0;
+      globalThis.fetch = mock((_url: string, init: RequestInit) => {
+        if (++calls === 1) return Promise.resolve(new Response("no", { status: 400 }));
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            aborted++;
+            reject(init.signal?.reason);
+          });
+        });
+      }) as unknown as typeof fetch;
+      const four = ["a", "b", "c", "d"].map(result);
+      const err = await make()
+        .rerank("q", four, 4)
+        .catch((e) => e);
+      // The failure that caused the abort is reported, not the abort.
+      expect(err).toBeInstanceOf(RerankerApiError);
+      await Bun.sleep(20);
+      expect([calls, aborted]).toEqual([2, 1]);
+    });
+  }
+});

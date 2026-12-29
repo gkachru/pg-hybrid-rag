@@ -60,8 +60,12 @@ function assertUsableUrl(baseUrl: string): void {
 }
 
 /** A single POST to `<baseUrl>/rerank`, aborted if it exceeds `timeoutMs`. */
-async function postOnce(config: RerankHttpConfig, body: string): Promise<unknown> {
-  const answer = await withTimeout(config.timeoutMs ?? 5000, undefined, (signal) =>
+async function postOnce(
+  config: RerankHttpConfig,
+  body: string,
+  callerSignal: AbortSignal | undefined,
+): Promise<unknown> {
+  const answer = await withTimeout(config.timeoutMs ?? 5000, callerSignal, (signal) =>
     post({
       label: "Reranker",
       url: `${config.baseUrl}/rerank`,
@@ -72,6 +76,7 @@ async function postOnce(config: RerankHttpConfig, body: string): Promise<unknown
       body,
       apiKey: config.apiKey,
       signal,
+      callerSignal,
       // A redirect would send the query and the document texts to another host.
       redirect: "error",
       errorBodyLimit: ERROR_BODY_LIMIT,
@@ -86,8 +91,12 @@ async function postOnce(config: RerankHttpConfig, body: string): Promise<unknown
   return answer.payload;
 }
 
-/** POST a rerank request, retrying transient failures with exponential backoff. */
-export async function postRerank(config: RerankHttpConfig, body: unknown): Promise<unknown> {
+/** POST a rerank request, retrying transient failures until `signal` aborts. */
+export async function postRerank(
+  config: RerankHttpConfig,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
   // Node's fetch quotes an invalid header value, key included, in its error: refuse it here.
   // (Leading and trailing whitespace is stripped by fetch itself, so it is allowed.)
   if (/[\0\r\n]|[^\0-\xff]/.test(config.apiKey?.trim() ?? "")) {
@@ -100,9 +109,37 @@ export async function postRerank(config: RerankHttpConfig, body: unknown): Promi
       maxRetries: config.maxRetries ?? 1,
       baseDelayMs: config.retryBaseDelayMs ?? 250,
       retryable: isRetryableError,
+      signal,
     },
-    () => postOnce(config, serialized),
+    () => postOnce(config, serialized, signal),
   );
+}
+
+/**
+ * Scores consecutive slices of at most `size` results in parallel and ranks all of them together:
+ * a score belongs to one query-text pair, so scores from different requests compare. Ties keep the
+ * input order. If one request fails, the call fails and the other requests are aborted, so that no
+ * server keeps working for a rerank that is already lost.
+ */
+export async function rerankInParts(
+  results: RagResult[],
+  size: number,
+  topN: number,
+  score: (part: RagResult[], partIndex: number, signal: AbortSignal) => Promise<RagResult[]>,
+): Promise<RagResult[]> {
+  const parts: RagResult[][] = [];
+  for (let i = 0; i < results.length; i += size) parts.push(results.slice(i, i + size));
+  const controller = new AbortController();
+  try {
+    const scored = await Promise.all(parts.map((part, i) => score(part, i, controller.signal)));
+    return scored
+      .flat()
+      .sort((a, b) => b.score - a.score)
+      .slice(0, topN);
+  } catch (err) {
+    controller.abort();
+    throw err;
+  }
 }
 
 /**
