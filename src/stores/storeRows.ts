@@ -2,6 +2,11 @@ import { withTransaction } from "../adapters/pgContext.js";
 import type { StoreFeatures, StoreProviders, StoreRecord } from "../config/types.js";
 import type { SqlClient } from "../interfaces.js";
 
+/** Runs parameterless statements in order. */
+export async function runStatements(client: SqlClient, statements: string[]): Promise<void> {
+  for (const statement of statements) await client.query(statement, []);
+}
+
 /** Waits for the advisory lock `lockKey` and holds it until the transaction ends. */
 export async function takeLock(client: SqlClient, lockKey: string): Promise<void> {
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey]);
