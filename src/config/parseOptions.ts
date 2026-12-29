@@ -11,7 +11,7 @@ export interface OptionSpec {
 }
 
 /** Keys that belong in a named connection, never in options. */
-const CONNECTION_KEYS = ["apiKey", "baseUrl"];
+const CONNECTION_KEYS = ["apiKey", "baseUrl", "replicaUrls"];
 
 export interface OptionProblem {
   option: string;

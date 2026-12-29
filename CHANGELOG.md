@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.1
+
+### Added
+
+- `LlamaCppReranker` accepts an array of `baseUrl`s and splits each search's candidates evenly
+  between the servers. In a saved config, set `replicaUrls` on the connection. Other built-in
+  providers refuse a connection with `replicaUrls`; a custom one accepts it with `supportsReplicas`.
+  The type of `LlamaCppRerankerConfig.baseUrl` is now `string | readonly string[]`.
+- `rerankVectorGap` search option: rerank only candidates whose vector score is within this distance
+  of the best one, and skip the reranker when only one is. Off by default; `null` turns off a saved
+  gap for one search.
+
+### Changed
+
+- When one of `TeiReranker`'s parallel requests fails, the others are aborted.
+
+### Fixed
+
+- `searchByVector` with `ivfflatIterativeScan: "relaxed_order"` could return results out of order.
+- `PipelineConfigStore`: concurrent saves of one config no longer fail when the database defaults to
+  repeatable read. Its transaction now sets `READ COMMITTED`, as `StoreManager` does, so a provider
+  that opens its own transaction must pass `manageTransaction: false`.
+- With `Bm25Fts`, a multi-word synonym key without synonyms no longer hides the synonyms of its
+  single words.
+
 ## 0.8.0
 
 ### Added

@@ -83,7 +83,7 @@ Runs a search and returns the ranked results. Equivalent to `(await searchWithDi
 | `query` | `string` | The user's query text. |
 | `options` | `RagSearchOptions` | See [Search options](#search-options). `language` (or a single-entry `languages`) is required in practice. |
 
-Returns `RagResult[]`, best first. Each result has `content`, `sourceType`, `sourceId`, `score`, `metadata` and `attributes`, plus `chunkIndex`, `legScores` and `legRanks`; see [Types](/reference/types). `score` is the fusion score, or the reranker's score when reranking ran. `legScores` are the raw per-leg scores and `legRanks` the 1-based per-leg ranks for the legs (`vector`, `keyword`, `fts`) that returned the chunk.
+Returns `RagResult[]`, best first. Each result has `content`, `sourceType`, `sourceId`, `score`, `metadata` and `attributes`, plus `chunkIndex`, `legScores` and `legRanks`; see [Types](/reference/types). `score` is the fusion score, or the reranker's score when reranking ran (with `rerankVectorGap`, only on the results that were reranked). `legScores` are the raw per-leg scores and `legRanks` the 1-based per-leg ranks for the legs (`vector`, `keyword`, `fts`) that returned the chunk.
 
 ### searchWithDiagnostics()
 
@@ -272,6 +272,7 @@ The fusion functions are also exported as `applyRRF` and `applyLinearFusion`; se
 |---|---|---|---|
 | `rerank` | `boolean` | `false` | Rerank the fused results with the configured `reranker`. If no reranker is configured, the search runs without reranking and does not throw. |
 | `rerankCandidates` | `number` | `topK` | Number of fused candidates sent to the reranker: `max(topK, rerankCandidates)`. Bounded by what the legs return. Only used when reranking runs. |
+| `rerankVectorGap` | `number \| null` | none | Rerank only candidates whose vector score is within this distance of the best candidate's. The rest follow in fused order. See [Rerank only close candidates](/how-to/rerank#rerank-only-close-candidates). `null` turns off a gap from `searchDefaults`. |
 | `rerankerMinRelativeScore` | `number` | `0.01` | Drop reranked results scoring below this fraction of the top reranked score. Skipped when the top score is not positive. `0` disables it. |
 | `rerankerMinAbsoluteScore` | `number` | `0` | Drop reranked results scoring below this value, in the reranker's own units. `0` (or any value not above 0) disables it. |
 
@@ -307,7 +308,7 @@ The reranker is called as `reranker.rerank(naturalQuery, candidates, topK)`. The
 10. **Retry on empty.** If the generated filter was applied, `autoFilterRetryOnEmpty` is not `false`, and all three legs returned nothing (after discarding skipped legs), search again with only the explicit filter.
 11. **Fuse** the vector, keyword and FTS rows (in that order, with weights `vectorWeight`, `keywordWeight`, `ftsWeight`) by RRF or linear fusion, keeping `topK` results, or `max(topK, rerankCandidates ?? topK)` when reranking runs. Rows are deduplicated by chunk id.
 12. **Relevance cutoff.** Apply `minRelevance`.
-13. **Rerank** when `rerank` is `true` and a reranker is configured, then apply the reranker floors, sort by reranker score descending and keep the first `topK`. If the reranker throws, the pipeline logs a warning and returns the first `topK` results of the fused list from step 12 instead.
+13. **Rerank** when `rerank` is `true` and a reranker is configured, then apply the reranker floors, sort by reranker score descending and keep the first `topK`. With `rerankVectorGap`, only close candidates are sent, the others are added after them before the cut to `topK`, and the reranker is not called when only one is close (unless `rerankerMinAbsoluteScore` or a `reranker` match threshold is set; the others are then dropped). If the reranker throws, the pipeline logs a warning and returns the first `topK` results of the fused list from step 12 instead.
 
 With `fallbackLanguages`, step 1 also checks the fallback options and, for `language: "auto"`, the detector runs after step 3. Steps 4 to 13 then run once per language, with these differences:
 
@@ -325,6 +326,7 @@ Stop words, synonyms, the config normalizer and the segmenter never touch the em
 |---|---|---|
 | `search`, `searchWithDiagnostics` | No `language` and `languages` is not a single entry | `Error` starting `RagPipeline.search requires an explicit query language` |
 | | Invalid or contradictory `fallbackLanguages`, `minMatch` or `fallbackMinMatch`, or `language: "auto"` without `fallbackLanguages` or a `languageDetector` | `Error` naming the option |
+| | `rerankVectorGap` is negative or not finite | `Error` naming the option |
 | | `filter` is invalid | `FilterValidationError` (see [Errors](/reference/errors#filtervalidationerror)) |
 | | `filter` or `autoFilter` is set and `db.supportsAttributeFilters !== true` | `AttributeFiltersUnsupportedError` |
 | | `autoFilter` is set without both `filterModel` and `metadataCatalog` | `Error` starting `autoFilter requires both` |

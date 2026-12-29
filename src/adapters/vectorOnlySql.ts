@@ -13,7 +13,7 @@ const HIT_COLUMNS = "id, content, source_type, source_id, chunk_index, metadata"
  *
  * With `iterative` the score floor sits outside the ordered/limited subquery (a WHERE inside would stop
  * an iterative index scan early) and the final order re-sorts, since relaxed_order may emit rows slightly
- * out of order.
+ * out of order. `+ 0` keeps the planner from treating the scan's order as already sorted by distance.
  */
 export function buildVectorSearchSql(
   p: VectorSearchParams,
@@ -41,7 +41,7 @@ FROM (
   LIMIT $4
 ) n
 WHERE 1 - distance >= $3
-ORDER BY distance, id
+ORDER BY distance + 0, id
 `
     : `
 SELECT ${HIT_COLUMNS}, attributes::text AS attributes,

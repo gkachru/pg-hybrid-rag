@@ -833,7 +833,7 @@
         ]
       },
       {
-        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    \n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    \n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance + 0, id\n",
         "params": [
           "11111111-1111-4111-8111-111111111111",
           "[0.1,0.2,0.3]",
@@ -862,7 +862,7 @@
         ]
       },
       {
-        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance + 0, id\n",
         "params": [
           "11111111-1111-4111-8111-111111111111",
           "[0.1,0.2,0.3]",
@@ -1936,7 +1936,7 @@
         ]
       },
       {
-        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    \n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    \n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance + 0, id\n",
         "params": [
           "11111111-1111-4111-8111-111111111111",
           "[0.1,0.2,0.3]",
@@ -1957,7 +1957,7 @@
         ]
       },
       {
-        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance, id\n",
+        "sql": "\nSELECT id, content, source_type, source_id, chunk_index, metadata, attributes,\n       1 - distance AS score\nFROM (\n  SELECT id, content, source_type, source_id, chunk_index, metadata, attributes::text AS attributes,\n         embedding <=> $2::vector AS distance\n  FROM rag_documents\n  WHERE tenant_id = $1\n    AND source_type = ANY(string_to_array($5::text, ','))\n            AND source_id::text = ANY(string_to_array($6::text, ','))\n            AND language = ANY(string_to_array($7::text, ','))\n            AND ((attributes @> $8::text::jsonb AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(attributes) e WHERE e->>'k' = $9 AND e->>'t' = $10 AND e->>'ns' IN (SELECT jsonb_array_elements_text($11::text::jsonb)) AND (CASE WHEN e->>'t' = 'number' THEN (e->>'v')::numeric END) > $12::numeric))))\n  ORDER BY embedding <=> $2::vector\n  LIMIT $4\n) n\nWHERE 1 - distance >= $3\nORDER BY distance + 0, id\n",
         "params": [
           "11111111-1111-4111-8111-111111111111",
           "[0.1,0.2,0.3]",

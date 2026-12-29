@@ -88,6 +88,7 @@ Spans the pipeline creates:
 Notes on the attributes:
 
 - `searchMode` is `hybrid-rrf-3way` or `hybrid-linear-3way`.
+- `rerankerApplied` is `false` when `rerankVectorGap` left one close candidate and the reranker was not called.
 - `stopWordsApplied` is `true` only when stop-word removal dropped at least one word from the lexical query. The "Search completed" log field has the same meaning.
 - If a search throws early (for example, no query language), the attributes set after that point are missing.
 

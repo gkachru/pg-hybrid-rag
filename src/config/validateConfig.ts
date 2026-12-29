@@ -126,6 +126,7 @@ const DEFAULT_CHECKS: Record<keyof SearchDefaults, Check> = {
   language: name,
   rerank: boolean,
   rerankCandidates: positiveIntegerUpTo(1000),
+  rerankVectorGap: number(0),
   rerankerMinRelativeScore: number(0, 1),
   rerankerMinAbsoluteScore: number(),
 };

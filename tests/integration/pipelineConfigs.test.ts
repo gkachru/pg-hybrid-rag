@@ -322,6 +322,27 @@ describe.skipIf(!RUN_INTEGRATION)("stored pipeline configs on real Postgres", ()
       expect(embedded.at(-1)).toMatchObject({ dimensions: 1024, baseUrl: "http://first.invalid" });
     });
 
+    test("concurrent saves get separate versions when the default is repeatable read", async () => {
+      const txProvider: TransactionProvider = {
+        withConnection: (fn) =>
+          app.tx.withConnection(async (client) => {
+            const setDefault = (level: string) =>
+              client.query(`SET default_transaction_isolation = '${level}'`, []);
+            await setDefault("repeatable read");
+            try {
+              return await fn(client);
+            } finally {
+              await setDefault("read committed");
+            }
+          }),
+      };
+      const store = new PipelineConfigStore({ txProvider, registry });
+      const saves = Array.from({ length: 4 }, () =>
+        store.save(TENANT_A, "concurrent", config("wide")),
+      );
+      expect((await Promise.all(saves)).sort()).toEqual([1, 2, 3, 4]);
+    });
+
     test("test_two_dimensions_one_tenant", async () => {
       const small = await pipelines.load(TENANT_A, "legacy");
       const wide = await pipelines.load(TENANT_A, "wide");

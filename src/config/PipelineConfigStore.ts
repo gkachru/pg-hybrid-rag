@@ -1,7 +1,6 @@
-import { withTransaction } from "../adapters/pgContext.js";
 import { ConfigNotFoundError, StoreError } from "../errors.js";
 import type { SqlClient, TransactionProvider } from "../interfaces.js";
-import { readFeatures, readStore } from "../stores/storeRows.js";
+import { lockedTransaction, readFeatures, readStore } from "../stores/storeRows.js";
 import type { ProviderRegistry } from "./registry.js";
 import type { PipelineConfig, PipelineConfigVersion, StoreRecord } from "./types.js";
 import { checkStoreRules, configProviders, validateConfig } from "./validateConfig.js";
@@ -139,12 +138,12 @@ export class PipelineConfigStore {
     fn: (client: SqlClient) => Promise<T>,
   ): Promise<T> {
     return this.provider(tenantId).withConnection((client) =>
-      withTransaction(client, this.options.manageTransaction ?? true, async () => {
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-          `pg-hybrid-rag:config:${tenantId}:${name}`,
-        ]);
-        return fn(client);
-      }),
+      lockedTransaction(
+        client,
+        this.options.manageTransaction ?? true,
+        `pg-hybrid-rag:config:${tenantId}:${name}`,
+        () => fn(client),
+      ),
     );
   }
 }

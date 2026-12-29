@@ -34,6 +34,7 @@ import {
   SQL_DIR,
   seed,
   seqScannedRelations,
+  sortNodeTypes,
   type TestDb,
   usedIndexes,
   uuid,
@@ -107,6 +108,26 @@ function indexSuite(label: string, dbName: string, index: string, gated: boolean
         expect(seqScannedRelations(plan)).not.toContain("rag_documents");
       });
     }
+
+    // vchordrq has no relaxed_order scan.
+    test.skipIf(gated)("relaxed_order results are sorted best first", async () => {
+      const relaxed = new PostgresRagDatabase(testDb.provider, {
+        ivfflatIterativeScan: "relaxed_order",
+        ivfflatProbes: 1,
+      });
+      for (let i = 0; i < 20; i++) {
+        testDb.reset();
+        const params = { tenantId: TENANT, limit: 10, minScore: -1, embeddingStr: vec(9000 + i) };
+        const scores = (await relaxed.vectorSearch(params)).map((r) => Number(r.score));
+        expect(scores.length).toBeGreaterThan(1);
+        expect(scores).toEqual([...scores].sort((a, b) => b - a));
+      }
+      // The index scan's order is only approximate, so the plan must not treat it as presorted.
+      const q = pickCaptured(testDb.captured, isVectorStmt);
+      const plan = await explain(testDb.sql, q.text, q.params, HIDE_DIRECT);
+      expect(usedIndexes(plan)).toContain(index);
+      expect(sortNodeTypes(plan)).toEqual(["Sort"]);
+    });
 
     test("missing reference throws ReferenceNotFoundError", async () => {
       await expect(

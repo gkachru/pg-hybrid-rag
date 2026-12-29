@@ -57,6 +57,18 @@ llama-server -m bge-reranker-v2-m3-Q8_0.gguf --reranking --ubatch-size 2048 --po
 - **Qwen3 rerankers.** llama.cpp already returns 0 to 1 for these. Set `normalizeScores: false`, so that the scores aren't converted twice.
 - **Input size.** For bge-style models, the query and one chunk together must fit in `--ubatch-size` (512 tokens by default). One chunk that is too long fails the whole request, and the search falls back to the fused order.
 
+- **Several servers.** Pass an array of URLs to split each search's candidates evenly between servers that run the same model:
+
+```ts
+import { LlamaCppReranker } from "pg-hybrid-rag";
+
+const twoServers = new LlamaCppReranker({
+  baseUrl: ["http://localhost:8083/v1", "http://localhost:8084/v1"],
+});
+```
+
+In a [saved config](/how-to/saved-pipelines), list the extra servers in the connection's `replicaUrls`. If one server fails, the whole rerank fails and the search falls back to the fused order.
+
 ## Write your own RerankerProvider
 
 Implement the interface for any other API shape. The pipeline calls `rerank(query, results, topN)`:
@@ -64,7 +76,7 @@ Implement the interface for any other API shape. The pipeline calls `rerank(quer
 | Argument | What the pipeline passes |
 | --- | --- |
 | `query` | The query lowercased, with trailing punctuation stripped and the per-search `normalizer` applied. Stop words are kept; the lexical normalizer and segmenter are not applied. |
-| `results` | The fused candidates, best first: up to `max(topK, rerankCandidates)` of them. |
+| `results` | The fused candidates, best first: up to `max(topK, rerankCandidates)` of them, or only the close ones with `rerankVectorGap`. |
 | `topN` | `topK` |
 
 Return the results with `score` set to the reranker's score. Keep the other fields (`content`, `sourceId`, `metadata`, `attributes`) by spreading the input result. The pipeline sorts what you return by `score`, applies the cutoffs below and keeps the first `topK`, so a provider that ignores `topN` or returns results out of order still yields at most `topK` results.
@@ -165,6 +177,29 @@ await pipeline.search("how do I change my billing address", {
 ```
 
 Reranking cost grows with the number of candidates scored. Measure the quality gain against the latency on your own queries; see [Tune relevance](/how-to/tune-relevance).
+
+## Rerank only close candidates
+
+When one chunk's vector score is clearly ahead, reranking may not change the winner. Set `rerankVectorGap` to skip that work, which helps most with a reranker on a CPU:
+
+```ts
+await pipeline.search("how do I change my billing address", {
+  language: "en",
+  rerank: true,
+  rerankCandidates: 10, // the most candidates to rerank
+  rerankVectorGap: 0.075, // only those within 0.075 of the best cosine
+});
+```
+
+- Candidates within the gap are reranked and come first. The others follow in fused order.
+- If only one candidate is within the gap, it comes first and the reranker is not called.
+- **Keyword and full-text matches get no exception.** A chunk with a low vector score, or none, is not reranked and cannot rise above the close ones, even when it is an exact match. Leave the gap unset if your queries depend on such matches, for example product codes. If the gap is saved in a pipeline config, pass `rerankVectorGap: null` to turn it off for one search.
+- `vectorMinScore` applies first: a chunk below it has no vector score here, however small the gap. Its default of `0.8` suits e5 models and is too high for bge-m3; see [Tune relevance](/how-to/tune-relevance).
+- Results that were not reranked keep their fused `score`, and `rerankerMinRelativeScore` does not apply to them. That cutoff can therefore drop a close candidate while one further away stays. Use the order of the results, not `score`, to compare them with reranked ones.
+- With `rerankerMinAbsoluteScore` or a `minMatch.reranker` threshold, results need a reranker score. The reranker then always runs, and candidates outside the gap are dropped.
+- If no candidate has a vector score, for example with `vectorWeight: 0`, all are reranked.
+
+The right gap depends on your embedding model and content. Try several values on your own queries.
 
 ## Drop unrelated results
 

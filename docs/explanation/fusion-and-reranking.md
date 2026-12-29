@@ -109,7 +109,7 @@ Two optional floors drop reranked results; a result must clear both active floor
 
 ### When the reranker fails
 
-If the reranker throws, the pipeline logs a warning and returns the first `topK` candidates it sent to the reranker (the fused list after any `minRelevance` cutoff), in fused order, instead of failing the search. A reranker outage then degrades quality instead of availability, and the result count stays within `topK` even when `rerankCandidates` is larger.
+If the reranker throws, the pipeline logs a warning and returns the first `topK` results of the fused list (after any `minRelevance` cutoff) instead of failing the search. A reranker outage then degrades quality instead of availability, and the result count stays within `topK` even when `rerankCandidates` is larger.
 
 ### What the pipeline does with reranker output
 

@@ -199,7 +199,9 @@ export function registerBuiltIns(registry: ProviderRegistry): void {
     "llama-cpp",
     defineRemote<"reranker">(
       { model: { type: "string" }, normalizeScores: { type: "boolean" }, ...requestOptions },
-      (options, connection) => new LlamaCppReranker({ ...options, ...connection }),
+      (options, { baseUrl, replicaUrls = [], apiKey }) =>
+        new LlamaCppReranker({ ...options, baseUrl: [baseUrl, ...replicaUrls], apiKey }),
+      { supportsReplicas: true },
     ),
   );
   registry.register(

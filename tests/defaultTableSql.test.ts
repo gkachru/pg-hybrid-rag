@@ -1,7 +1,8 @@
 /**
  * The SQL (text and params) that 0.7.5 sends for the default table, recorded in
  * fixtures/sql-0.7.5.json from the unmodified adapters. Clients without the new options must see no
- * change, so this test must keep passing without re-recording.
+ * change, so this test must keep passing without re-recording. Changed on purpose since: the
+ * iterative vector-only search sorts by `distance + 0` (it could return rows out of order).
  *
  * Re-record only when a change to the default-table SQL is intended:
  *   RECORD_SQL_BASELINE=1 bun test tests/defaultTableSql.test.ts

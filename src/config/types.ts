@@ -14,6 +14,11 @@ import type { AttributeLimits, FilterLimits, RagSearchOptions } from "../types.j
 
 export interface Connection {
   baseUrl: string;
+  /**
+   * More servers running the same model as `baseUrl`, sharing its `apiKey`. Only for providers that
+   * set `supportsReplicas` (built in: `llama-cpp`); any other refuses the connection.
+   */
+  replicaUrls?: readonly string[];
   apiKey?: string;
 }
 export type ConnectionSource =
@@ -50,6 +55,8 @@ export interface ProviderDefinition<K extends ProviderKind, O = unknown> {
   dataOptions?: readonly string[];
   /** True when a config must name a connection. */
   requiresConnection?: boolean;
+  /** True when the provider uses the connection's `replicaUrls`. Omitted: a list is refused. */
+  supportsReplicas?: boolean;
   /** Rules that depend on the store, run on save, activate and load. Throws naming the option. */
   check?(options: O, context: { segmenter: boolean }): void;
   /** A database feature this provider needs: without it, a config using it cannot be activated. */

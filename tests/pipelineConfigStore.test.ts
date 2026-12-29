@@ -160,7 +160,8 @@ describe("PipelineConfigStore", () => {
     const store = make(db);
     expect(await store.save("t", "help-center", valid)).toBe(1);
     expect(db.log.map((q) => q.sql)[0]).toBe("BEGIN");
-    expect(db.log[1]).toEqual({
+    expect(db.log[1].sql).toBe("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    expect(db.log[2]).toEqual({
       sql: "SELECT pg_advisory_xact_lock(hashtext($1))",
       params: ["pg-hybrid-rag:config:t:help-center"],
     });
@@ -199,8 +200,9 @@ describe("PipelineConfigStore", () => {
     const off = sql.findIndex((s) => s.includes("active = false"));
     const on = sql.findIndex((s) => s.includes("active = true"));
     expect(sql[0]).toBe("BEGIN");
-    expect(sql[1]).toContain("pg_advisory_xact_lock");
-    expect(off).toBeGreaterThan(1);
+    expect(sql[1]).toBe("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    expect(sql[2]).toContain("pg_advisory_xact_lock");
+    expect(off).toBeGreaterThan(2);
     expect(on).toBeGreaterThan(off);
     expect(sql.at(-1)).toBe("COMMIT");
   });
