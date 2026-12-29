@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
 ### Added
 
@@ -9,8 +9,8 @@
   providers refuse a connection with `replicaUrls`; a custom one accepts it with `supportsReplicas`.
   The type of `LlamaCppRerankerConfig.baseUrl` is now `string | readonly string[]`.
 - `rerankVectorGap` search option: rerank only candidates whose vector score is within this distance
-  of the best one, and skip the reranker when only one is. Off by default; `null` turns off a saved gap for one
-  search.
+  of the best one, and skip the reranker when only one is. Off by default; `null` turns off a saved
+  gap for one search.
 
 ### Changed
 
