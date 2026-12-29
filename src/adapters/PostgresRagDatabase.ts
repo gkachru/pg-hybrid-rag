@@ -1,5 +1,6 @@
 import { AttributeFiltersUnsupportedError } from "../errors.js";
 import type {
+  ChunkRow,
   FtsStrategy,
   RagDatabase,
   Segmenter,
@@ -490,20 +491,7 @@ export class PostgresRagDatabase implements RagDatabase {
    * in exactly one place. Call it through insertBatches: an empty array would emit `VALUES `
    * with no rows, and more than INSERT_BATCH_SIZE chunks exceed the parameter limit. The embedding is serialized to a pgvector literal (`[a,b,c]`).
    */
-  private buildInsert(
-    tenantId: string,
-    chunks: Array<{
-      sourceType: string;
-      sourceId: string;
-      chunkIndex: string;
-      content: string;
-      contentNormalized: string;
-      language: string;
-      embedding: number[];
-      metadata: string;
-      attributes?: string;
-    }>,
-  ): { sql: string; params: unknown[] } {
+  private buildInsert(tenantId: string, chunks: ChunkRow[]): { sql: string; params: unknown[] } {
     const params: unknown[] = [];
     const valueClauses: string[] = [];
 
@@ -538,7 +526,7 @@ export class PostgresRagDatabase implements RagDatabase {
   private async insertBatches(
     client: SqlClient,
     tenantId: string,
-    chunks: Parameters<RagDatabase["insertChunks"]>[1],
+    chunks: ChunkRow[],
   ): Promise<void> {
     for (let i = 0; i < chunks.length; i += INSERT_BATCH_SIZE) {
       const { sql, params } = this.buildInsert(tenantId, chunks.slice(i, i + INSERT_BATCH_SIZE));
@@ -546,20 +534,7 @@ export class PostgresRagDatabase implements RagDatabase {
     }
   }
 
-  async insertChunks(
-    tenantId: string,
-    chunks: Array<{
-      sourceType: string;
-      sourceId: string;
-      chunkIndex: string;
-      content: string;
-      contentNormalized: string;
-      language: string;
-      embedding: number[];
-      metadata: string;
-      attributes?: string;
-    }>,
-  ): Promise<void> {
+  async insertChunks(tenantId: string, chunks: ChunkRow[]): Promise<void> {
     if (chunks.length === 0) return;
     this.checkChunkEmbeddings(chunks);
 
@@ -590,17 +565,7 @@ export class PostgresRagDatabase implements RagDatabase {
     tenantId: string,
     sourceType: string,
     sourceId: string,
-    chunks: Array<{
-      sourceType: string;
-      sourceId: string;
-      chunkIndex: string;
-      content: string;
-      contentNormalized: string;
-      language: string;
-      embedding: number[];
-      metadata: string;
-      attributes?: string;
-    }>,
+    chunks: ChunkRow[],
   ): Promise<void> {
     this.checkChunkEmbeddings(chunks);
     return this.txProvider.withConnection(async (client) => {

@@ -98,7 +98,7 @@ interface RagDatabase {
   ): Promise<void>;
 }
 
-// ChunkRow is written inline in the source; shown here for readability.
+// Not exported from the package; shown here for readability.
 type ChunkRow = {
   sourceType: string;
   sourceId: string;

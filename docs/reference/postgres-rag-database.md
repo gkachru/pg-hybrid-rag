@@ -145,7 +145,7 @@ Delegated to the `fts` strategy with an `FtsContext` built from `params` (`tenan
 insertChunks(tenantId: string, chunks: ChunkRow[]): Promise<void>
 ```
 
-`ChunkRow` stands for the inline row type on [`RagDatabase`](/reference/interfaces): `sourceType` (at most 50 characters), `sourceId` (a UUID string), `chunkIndex` (string), `content`, `contentNormalized`, `language`, `embedding` (`number[]`), `metadata` (JSON string) and optional `attributes` (JSON string, default `"[]"`).
+`ChunkRow` is the row type used by [`RagDatabase`](/reference/interfaces), not exported from the package: `sourceType` (at most 50 characters), `sourceId` (a UUID string), `chunkIndex` (string), `content`, `contentNormalized`, `language`, `embedding` (`number[]`), `metadata` (JSON string) and optional `attributes` (JSON string, default `"[]"`).
 
 Inserts all rows with `INSERT INTO rag_documents (tenant_id, source_type, source_id, chunk_index, content, language, embedding, metadata, content_normalized, attributes) VALUES ...`. The embedding is sent as a `[a,b,...]` literal cast to `::vector`; attributes are cast with `::text::jsonb`. An empty array issues no query. Up to 6,553 rows go in one statement, with no transaction. Larger arrays are split into several statements in one transaction (with `manageTransaction: false`, yours), so `withConnection` must pin one connection. Does not delete existing rows; `RagIndexer` uses `replaceSource()` instead.
 
