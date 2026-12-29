@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withTransaction } from "./adapters/pgContext.js";
 import type { SqlClient, TransactionProvider } from "./interfaces.js";
+import { runStatements } from "./stores/storeRows.js";
 import { syncStores } from "./stores/syncStores.js";
 
 export interface MigrateOptions {
@@ -26,11 +28,6 @@ export interface MigrateOptions {
   embeddingDimensions?: number;
 }
 
-/**
- * Apply pending RAG migrations.
- * Tracks applied migrations in a `_rag_migrations` table.
- * SQL files are read from the `sql/` directory.
- */
 /**
  * Split SQL text into individual statements on top-level `;` terminators, skipping any `;` that is
  * not really a terminator. A single left-to-right character scan tracks the three contexts where a
@@ -157,6 +154,11 @@ function isTransactionProvider(x: SqlClient | TransactionProvider): x is Transac
   return typeof (x as TransactionProvider).withConnection === "function";
 }
 
+/**
+ * Apply pending RAG migrations.
+ * Tracks applied migrations in a `_rag_migrations` table.
+ * SQL files are read from the `sql/` directory.
+ */
 export async function ragMigrate(
   clientOrProvider: SqlClient | TransactionProvider,
   options: MigrateOptions = {},
@@ -222,26 +224,12 @@ export async function ragMigrate(
     // Split on semicolons at end-of-line, but preserve $$-delimited blocks intact
     const statements = splitStatements(sql);
 
-    await withConn(async (client) => {
-      if (transactional) await client.query("BEGIN", []);
-      try {
-        for (const stmt of statements) {
-          await client.query(stmt, []);
-        }
+    await withConn((client) =>
+      withTransaction(client, transactional, async () => {
+        await runStatements(client, statements);
         await client.query(`INSERT INTO _rag_migrations (name) VALUES ($1)`, [file]);
-        if (transactional) await client.query("COMMIT", []);
-      } catch (err) {
-        if (transactional) {
-          // Best-effort rollback; surface the original error regardless.
-          try {
-            await client.query("ROLLBACK", []);
-          } catch {
-            // ignore rollback failure
-          }
-        }
-        throw err;
-      }
-    }).catch(async (err) => {
+      }),
+    ).catch(async (err) => {
       // An earlier file may have just enabled RLS on rag_documents: still isolate the stores.
       // Best effort; the migration error is the one to report.
       if (hasStores) await syncStores(withConn, transactional).catch(() => {});

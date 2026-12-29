@@ -110,7 +110,8 @@ Three-way hybrid search fused via RRF:
 | `src/adapters/tableName.ts` | `rag_documents` defaults, `StoreTable`, `assertIdentifier` (required before any table/index name is inlined) |
 | `src/config/registry.ts`, `definitions.ts`, `parseOptions.ts` | Provider registry, built-in definitions (reject `apiKey`/`baseUrl` in options), option parsing |
 | `src/config/validateConfig.ts`, `PipelineConfigStore.ts` | Config validation (errors name the JSON path; includes `index.attributeLimits`, `search.filterLimits`), versioned storage and activation |
-| `src/config/providerRef.ts`, `promiseCache.ts` | Provider ref rules shared by configs and stores; cache that shares pending loads |
+| `src/config/providerRef.ts` | Provider ref rules shared by configs and stores |
+| `src/promiseCache.ts` | Cache that shares pending loads (up to 10 s) and keeps results for a TTL; used by the pipeline factory and the stop-word and synonym loaders |
 | `src/config/PipelineFactory.ts`, `buildProviders.ts` | Builds indexer + pipeline from a stored config, with caching |
 | `src/stores/StoreManager.ts`, `storeDdl.ts`, `storeRows.ts` | Per-embedding-model tables: `create`/`finalize`/`adopt`/`update`; DDL generated in TS |
 | `src/stores/syncStores.ts` | `ragMigrate` step that applies newly enabled features to every store table (best effort after a failed migration too) |

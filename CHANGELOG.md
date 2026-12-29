@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `CachingStopWordsLoader` and `CachingSynonymLoader` share a pending load for up to 10 seconds.
+  After that the next search starts its own, so one hung query no longer blocks every later search
+  for the tenant. Rows are cached only once `withConnection` has succeeded.
+
 ## 0.8.1
 
 ### Added

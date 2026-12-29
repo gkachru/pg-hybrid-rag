@@ -20,7 +20,7 @@ Both loaders share these rules:
 - The cache is per tenant and per loader instance, in memory. The time to live is 30 seconds and is not configurable.
 - Within 30 seconds of a successful load, `load()` returns the cached object without querying.
 - After 30 seconds, the next `load()` waits for a fresh query. There is no background refresh.
-- Concurrent `load()` calls for the same tenant while a query is running share that query.
+- Concurrent `load()` calls for the same tenant while a query is running share that query. Once it has been running for more than 10 seconds, the next call starts its own query and the older one's result is no longer cached. If every query takes longer than that under steady traffic, nothing is cached.
 - A failed load is not cached; the error propagates to the caller and the next call queries again.
 - `invalidate(tenantId)` drops the tenant's cache entry and its in-flight record, so the next `load()` queries again. A query already running when `invalidate()` is called still resolves for the callers waiting on it, but its result is not cached, so a later `load()` reads the database again.
 - Each load runs its query inside one `txProvider.withConnection()` call.
@@ -61,7 +61,7 @@ invalidate(tenantId: string): void
 | Method | Returns |
 |---|---|
 | `load` | `language -> Set<word>`. |
-| `loadMerged` | One set with the words of every language. Built from `load()`'s cached entry and memoized per entry, so it follows the same 30-second cache. `RagPipeline` calls this method. |
+| `loadMerged` | One set with the words of every language. Built from the map `load()` returns and memoized per map, so it follows the same 30-second cache. `RagPipeline` calls this method. |
 | `invalidate` | Drops the cached map and the merged set for the tenant. |
 
 `RagPipeline` removes stop words from every language, not only the query language: a word listed for any language is removed from the lexical query. Matching compares each whitespace-separated query word, lowercased, with the set.

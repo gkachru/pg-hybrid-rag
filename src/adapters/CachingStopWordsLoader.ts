@@ -1,12 +1,8 @@
 import type { SqlClient, StopWordsProvider, TransactionProvider } from "../interfaces.js";
+import { PromiseCache } from "../promiseCache.js";
 import type { StopWordRow } from "../types.js";
 
 const CACHE_TTL_MS = 30_000;
-
-interface CacheEntry {
-  data: Map<string, Set<string>>;
-  loadedAt: number;
-}
 
 export interface CachingStopWordsLoaderConfig {
   txProvider: TransactionProvider;
@@ -29,13 +25,9 @@ function mergeLanguages(map: Map<string, Set<string>>): Set<string> {
  * Uses a configurable load function or defaults to querying rag_stop_words.
  */
 export class CachingStopWordsLoader implements StopWordsProvider {
-  private cache = new Map<string, CacheEntry>();
-  // Keyed by the load() entry's loadedAt so the merged set tracks load()'s TTL
-  // exactly (a separate TTL here could let it lag the per-language cache).
-  private mergedCache = new Map<string, { data: Set<string>; sourceLoadedAt: number }>();
-  private inflight = new Map<string, Promise<Map<string, Set<string>>>>();
-  /** Bumped on invalidate so a load already in flight cannot repopulate the cache with stale data. */
-  private generation = new Map<string, number>();
+  private cache = new PromiseCache<Map<string, Set<string>>>(CACHE_TTL_MS);
+  /** Merged sets by the loaded map they were built from, so they expire with it. */
+  private merged = new WeakMap<Map<string, Set<string>>, Set<string>>();
   private txProvider: TransactionProvider;
   private loadFn: (client: SqlClient, tenantId: string) => Promise<StopWordRow[]>;
   private normalizeWord?: (word: string, language: string) => string;
@@ -53,16 +45,12 @@ export class CachingStopWordsLoader implements StopWordsProvider {
   }
 
   async load(tenantId: string): Promise<Map<string, Set<string>>> {
-    const cached = this.cache.get(tenantId);
-    if (cached && Date.now() - cached.loadedAt < CACHE_TTL_MS) {
-      return cached.data;
-    }
+    return this.cache.get(tenantId, () => this.query(tenantId));
+  }
 
-    const existing = this.inflight.get(tenantId);
-    if (existing) return existing;
-
-    const gen = this.generation.get(tenantId) ?? 0;
-    const promise = this.txProvider.withConnection(async (client) => {
+  /** Async, so that the cache gets a real promise whatever withConnection returns or throws. */
+  private async query(tenantId: string): Promise<Map<string, Set<string>>> {
+    return this.txProvider.withConnection(async (client) => {
       const rows = await this.loadFn(client, tenantId);
 
       const map = new Map<string, Set<string>>();
@@ -73,41 +61,18 @@ export class CachingStopWordsLoader implements StopWordsProvider {
         map.get(row.language)?.add(word);
       }
 
-      // Cache only if no invalidate() ran while this load was in flight.
-      if ((this.generation.get(tenantId) ?? 0) === gen) {
-        this.cache.set(tenantId, { data: map, loadedAt: Date.now() });
-      }
       return map;
     });
-
-    this.inflight.set(tenantId, promise);
-    try {
-      return await promise;
-    } finally {
-      // An invalidate() + newer load may have replaced this entry; leave that one in place.
-      if (this.inflight.get(tenantId) === promise) this.inflight.delete(tenantId);
-    }
   }
 
   /** Load all stop words merged across languages into a single Set (cached). */
   async loadMerged(tenantId: string): Promise<Set<string>> {
-    // Derive from load()'s cache entry so the merged set shares load()'s 30s TTL.
-    // load() handles freshness + coalescing; rebuilding the Set is cheap, and the
-    // mergedCache below memoizes it per load entry (keyed by that entry's loadedAt).
     const map = await this.load(tenantId);
-    const entry = this.cache.get(tenantId);
-    // Memoize only when the cache entry is the map this call received. Otherwise an invalidate()
-    // ran during the load (no entry, or a newer load's entry), and `map` may be stale.
-    if (entry?.data !== map) return mergeLanguages(map);
-    const sourceLoadedAt = entry.loadedAt;
-
-    const cached = this.mergedCache.get(tenantId);
-    if (cached && cached.sourceLoadedAt === sourceLoadedAt) {
-      return cached.data;
+    let merged = this.merged.get(map);
+    if (!merged) {
+      merged = mergeLanguages(map);
+      this.merged.set(map, merged);
     }
-
-    const merged = mergeLanguages(map);
-    this.mergedCache.set(tenantId, { data: merged, sourceLoadedAt });
     return merged;
   }
 
@@ -116,9 +81,6 @@ export class CachingStopWordsLoader implements StopWordsProvider {
    * callers, but its result is not cached, so the next load reads the database again.
    */
   invalidate(tenantId: string): void {
-    this.generation.set(tenantId, (this.generation.get(tenantId) ?? 0) + 1);
-    this.cache.delete(tenantId);
-    this.mergedCache.delete(tenantId);
-    this.inflight.delete(tenantId);
+    this.cache.delete((key) => key === tenantId);
   }
 }

@@ -100,6 +100,23 @@ export interface RerankerProvider {
   rerank(query: string, results: RagResult[], topN: number): Promise<RagResult[]>;
 }
 
+/**
+ * One chunk to store. A type alias, not an interface: an interface has no implicit index signature,
+ * so an implementation that takes `Record<string, unknown>[]` would stop compiling.
+ */
+export type ChunkRow = {
+  sourceType: string;
+  sourceId: string;
+  chunkIndex: string;
+  content: string;
+  contentNormalized: string;
+  language: string;
+  embedding: number[];
+  metadata: string;
+  /** Serialized attribute JSON; defaults to "[]" when omitted. */
+  attributes?: string;
+};
+
 /** Database adapter for RAG search operations. */
 export interface RagDatabase {
   /**
@@ -131,21 +148,7 @@ export interface RagDatabase {
   }>;
 
   /** Insert chunks into the rag_documents table. */
-  insertChunks(
-    tenantId: string,
-    chunks: Array<{
-      sourceType: string;
-      sourceId: string;
-      chunkIndex: string;
-      content: string;
-      contentNormalized: string;
-      language: string;
-      embedding: number[];
-      metadata: string;
-      /** Serialized attribute JSON; defaults to "[]" when omitted. */
-      attributes?: string;
-    }>,
-  ): Promise<void>;
+  insertChunks(tenantId: string, chunks: ChunkRow[]): Promise<void>;
 
   /** Delete all chunks for a given source. */
   deleteBySource(tenantId: string, sourceType: string, sourceId: string): Promise<void>;
@@ -160,18 +163,7 @@ export interface RagDatabase {
     tenantId: string,
     sourceType: string,
     sourceId: string,
-    chunks: Array<{
-      sourceType: string;
-      sourceId: string;
-      chunkIndex: string;
-      content: string;
-      contentNormalized: string;
-      language: string;
-      embedding: number[];
-      metadata: string;
-      /** Serialized attribute JSON; defaults to "[]" when omitted. */
-      attributes?: string;
-    }>,
+    chunks: ChunkRow[],
   ): Promise<void>;
 }
 

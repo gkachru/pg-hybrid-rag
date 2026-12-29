@@ -11,13 +11,13 @@ import type {
   SynonymProvider,
   TransactionProvider,
 } from "../interfaces.js";
+import { PromiseCache } from "../promiseCache.js";
 import { RagIndexer } from "../RagIndexer.js";
 import { RagPipeline } from "../RagPipeline.js";
 import { resolveStoreTable } from "../stores/storeDdl.js";
 import { readFeatures, readStore } from "../stores/storeRows.js";
 import { buildProviders, type ProviderBuilder, type SegmenterContext } from "./buildProviders.js";
 import { PipelineConfigStore } from "./PipelineConfigStore.js";
-import { PromiseCache } from "./promiseCache.js";
 import type { ProviderRegistry } from "./registry.js";
 import type {
   ConnectionSource,

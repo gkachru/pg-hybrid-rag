@@ -12,7 +12,7 @@ import {
   storeLockKey,
   storeTable,
 } from "./storeDdl.js";
-import { lockedTransaction, readFeatures, takeLock } from "./storeRows.js";
+import { lockedTransaction, readFeatures, runStatements, takeLock } from "./storeRows.js";
 
 export type WithConnection = <T>(fn: (client: SqlClient) => Promise<T>) => Promise<T>;
 
@@ -127,7 +127,7 @@ async function syncRls(
   await withConn((client) =>
     withTransaction(client, transactional, async () => {
       await takeLock(client, target.lockKey);
-      await run(client, await missingRls(client, target));
+      await runStatements(client, await missingRls(client, target));
     }),
   );
 }
@@ -216,7 +216,7 @@ async function syncStore(
   const target = storeTable(name);
 
   const pending = pendingUpgrades(state, upgrades);
-  for (const upgrade of pending) await run(client, upgrade.statements(target));
+  for (const upgrade of pending) await runStatements(client, upgrade.statements(target));
   const latest = pending.at(-1);
   if (latest) {
     await client.query(
@@ -224,9 +224,5 @@ async function syncStore(
       [name, latest.version],
     );
   }
-  await run(client, await pendingIndexDdl(client, target, state, features));
-}
-
-async function run(client: SqlClient, statements: string[]): Promise<void> {
-  for (const statement of statements) await client.query(statement, []);
+  await runStatements(client, await pendingIndexDdl(client, target, state, features));
 }

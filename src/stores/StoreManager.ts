@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { assertIdentifier } from "../adapters/tableName.js";
 import { checkProviderRef } from "../config/providerRef.js";
 import type { ProviderRegistry } from "../config/registry.js";
@@ -17,7 +18,7 @@ import {
   storeLockKey,
   storeTable,
 } from "./storeDdl.js";
-import { lockedTransaction, readFeatures, readStore } from "./storeRows.js";
+import { lockedTransaction, readFeatures, readStore, runStatements } from "./storeRows.js";
 
 export interface StoreDefinition extends StoreProviders {
   name: string;
@@ -97,7 +98,7 @@ export class StoreManager {
       // Before the features are read, so a concurrent ragMigrate cannot miss this store
       await client.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", [STORES_LOCK]);
       const features = await readFeatures(client);
-      await run(client, buildCreateDdl(name, dimensions, features));
+      await runStatements(client, buildCreateDdl(name, dimensions, features));
       return this.register(client, {
         name,
         tableName: table,
@@ -185,16 +186,16 @@ export class StoreManager {
       const lists = options.lists ?? listsForRows(rows);
       const neededMb = features.vectorchord ? 0 : ivfflatMemoryMb(store.dimensions, lists);
       await raiseMaintenanceMemory(client, name, neededMb, maintenanceWorkMemMb);
-      await run(client, buildVectorIndexDdl(target, features, lists));
+      await runStatements(client, buildVectorIndexDdl(target, features, lists));
 
       // The store sync skips a store that is still loading, so a ragMigrate that enabled
       // VectorChord during the build has left the swap to us
       await client.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", [STORES_LOCK]);
       const latest = await readFeatures(client);
       if (latest.vectorchord && !features.vectorchord) {
-        await run(client, buildVectorIndexDdl(target, latest, lists));
+        await runStatements(client, buildVectorIndexDdl(target, latest, lists));
         const ivfflat = assertIdentifier(`${target.indexPrefix}embedding_ivfflat`);
-        await run(client, [`DROP INDEX IF EXISTS ${ivfflat}`]);
+        await runStatements(client, [`DROP INDEX IF EXISTS ${ivfflat}`]);
       }
       // ANALYZE keeps the pending lists of a bulk load, and they make the planner skip GIN indexes
       await client.query(
@@ -314,7 +315,7 @@ export class StoreManager {
         if (current.connection !== next.connection) updatable.push(`${key}.connection`);
         const data = this.registry.dataOptionsChanged(key, current, next);
         for (const option of Object.keys({ ...current.options, ...next.options })) {
-          if (deepEqual(current.options?.[option], next.options?.[option])) continue;
+          if (isDeepStrictEqual(current.options?.[option], next.options?.[option])) continue;
           (data.includes(option) ? fixed : updatable).push(`${key}.options.${option}`);
         }
       }
@@ -356,10 +357,6 @@ function refuseUnknownKeys(store: string, value: object, known: string[]): void 
   if (unknown !== undefined) throw new StoreError(store, `${unknown}: unknown key`);
 }
 
-async function run(client: SqlClient, statements: string[]): Promise<void> {
-  for (const sql of statements) await client.query(sql, []);
-}
-
 async function requireStore(client: SqlClient, name: string): Promise<StoreRecord> {
   const store = await readStore(client, name);
   if (!store) throw new StoreError(name, "does not exist");
@@ -397,20 +394,4 @@ async function raiseMaintenanceMemory(
     );
   }
   await setLocal(client, "maintenance_work_mem", `${targetMb}MB`);
-}
-
-/** Equality of JSON values that ignores key order (JSONB reorders keys). */
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every(
-      (k) =>
-        Object.hasOwn(b, k) &&
-        deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
-    )
-  );
 }
