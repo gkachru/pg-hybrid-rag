@@ -1,7 +1,5 @@
 import type { QueryTranslator } from "../interfaces.js";
-import { defineHidden, post } from "./httpClient.js";
-
-const ERROR_BODY_LIMIT = 4096;
+import { defineHidden, postChat } from "./httpClient.js";
 
 export interface OpenAiCompatibleTranslatorConfig {
   baseUrl: string;
@@ -71,32 +69,18 @@ export class OpenAiCompatibleTranslator implements QueryTranslator {
     query: string,
     ctx: { tenantId: string; from: string | null; to: string; signal?: AbortSignal },
   ): Promise<string> {
-    const { baseUrl, model, apiKey, maxTokens, systemPrompt } = this.config;
     const direction = `Translate ${ctx.from ? `from ${describeLanguage(ctx.from)} ` : ""}into ${describeLanguage(ctx.to)}.`;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    const payload = await post({
-      label: "Translator",
-      url: `${baseUrl}/chat/completions`,
-      headers,
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
-        messages: [
-          { role: "system", content: `${systemPrompt ?? DEFAULT_SYSTEM_PROMPT}\n\n${direction}` },
-          { role: "user", content: query },
-        ],
-      }),
-      apiKey,
-      signal: ctx.signal,
-      callerSignal: ctx.signal,
-      errorBodyLimit: ERROR_BODY_LIMIT,
-      apiError: (status, body) => new TranslatorApiError(status, body),
-      read: (res) =>
-        res.json() as Promise<{ choices?: Array<{ message?: { content?: unknown } }> } | null>,
-    });
-    const content = payload?.choices?.[0]?.message?.content;
+    const system = `${this.config.systemPrompt ?? DEFAULT_SYSTEM_PROMPT}\n\n${direction}`;
+    const content = await postChat(
+      this.config,
+      { system, user: query },
+      {
+        label: "Translator",
+        signal: ctx.signal,
+        callerSignal: ctx.signal,
+        apiError: (status, body) => new TranslatorApiError(status, body),
+      },
+    );
     if (typeof content !== "string" || !content.trim()) {
       throw new TranslatorResponseError("response has no text in `choices[0].message.content`");
     }

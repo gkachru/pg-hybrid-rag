@@ -21,6 +21,18 @@ export interface RetryRules {
   signal?: AbortSignal;
 }
 
+/** True for rate limits (429), server errors (5xx), network errors and, unless off, timeouts. */
+export function isTransient(
+  err: unknown,
+  ApiError: new (status: number, body: string) => Error & { readonly status: number },
+  timeouts = true,
+): boolean {
+  if (err instanceof ApiError) return err.status === 429 || err.status >= 500;
+  // Network failures surface as TypeError; aborted (timed-out) requests as AbortError.
+  const name = (err as { name?: string } | null | undefined)?.name;
+  return name === "TypeError" || (timeouts && name === "AbortError");
+}
+
 /** Run `attempt`, retrying what `retryable` accepts, with exponential backoff. */
 export async function withRetry<T>(rules: RetryRules, attempt: () => Promise<T>): Promise<T> {
   for (let tried = 0; ; tried++) {
@@ -187,4 +199,36 @@ export async function post<T>(request: PostRequest<T>): Promise<T> {
     throw request.apiError(res.status, redact(text, request.apiKey, truncated));
   }
   return await request.read(res).catch(fail);
+}
+
+/** An OpenAI-style chat completion. Returns the reply's `content`, unchecked. */
+export async function postChat(
+  config: { baseUrl: string; model: string; apiKey?: string; maxTokens?: number },
+  prompt: { system: string; user: string; responseFormat?: object },
+  request: Pick<PostRequest<unknown>, "label" | "signal" | "callerSignal" | "apiError">,
+): Promise<unknown> {
+  const { baseUrl, model, apiKey, maxTokens } = config;
+  const payload = await post({
+    ...request,
+    url: `${baseUrl}/chat/completions`,
+    headers: {
+      "Content-Type": "application/json",
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+      ...(prompt.responseFormat ? { response_format: prompt.responseFormat } : {}),
+      messages: [
+        { role: "system", content: prompt.system },
+        { role: "user", content: prompt.user },
+      ],
+    }),
+    apiKey,
+    errorBodyLimit: 4096,
+    read: (res) =>
+      res.json() as Promise<{ choices?: Array<{ message?: { content?: unknown } }> } | null>,
+  });
+  return payload?.choices?.[0]?.message?.content;
 }

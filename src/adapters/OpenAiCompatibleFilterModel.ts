@@ -2,9 +2,7 @@ import type { FilterModelContext, FilterModelProvider } from "../interfaces.js";
 import { renderCatalogBriefing } from "../metadata/briefing.js";
 import { FILTER_GENERATION_SCHEMA } from "../metadata/filterSchema.js";
 import type { MetadataCatalog } from "../types.js";
-import { defineHidden, post, withRetry, withTimeout } from "./httpClient.js";
-
-const ERROR_BODY_LIMIT = 4096;
+import { defineHidden, isTransient, postChat, withRetry, withTimeout } from "./httpClient.js";
 
 export interface OpenAiCompatibleFilterModelConfig {
   baseUrl: string;
@@ -67,13 +65,6 @@ export const DEFAULT_FILTER_SYSTEM_PROMPT = [
   '{"filter": {"or": [{"ns": null, "key": "size", "op": "equals", "value": "small", "type": null, "caseSensitive": null}, {"ns": null, "key": "weight", "op": "lt", "value": 1, "type": "number", "caseSensitive": null}]}}',
 ].join("\n");
 
-function isRetryableError(err: unknown): boolean {
-  if (err instanceof FilterModelApiError) return err.status === 429 || err.status >= 500;
-  if (err instanceof FilterModelResponseError) return false;
-  const name = (err as { name?: string } | null | undefined)?.name;
-  return name === "AbortError" || name === "TypeError";
-}
-
 /** Fetch-based filter model for OpenAI-compatible chat completion APIs with strict JSON schema output. */
 export class OpenAiCompatibleFilterModel implements FilterModelProvider {
   private readonly timeoutMs: number;
@@ -102,55 +93,38 @@ export class OpenAiCompatibleFilterModel implements FilterModelProvider {
     ctx: FilterModelContext,
   ): Promise<unknown> {
     const system = `${this.config.systemPrompt ?? DEFAULT_FILTER_SYSTEM_PROMPT}\n\nAvailable keys:\n${renderCatalogBriefing(catalog, this.config.briefing)}`;
-    const body = JSON.stringify({
-      model: this.config.model,
-      temperature: 0,
-      ...(this.config.maxTokens !== undefined ? { max_tokens: this.config.maxTokens } : {}),
-      response_format: {
-        type: "json_schema",
-        json_schema: { name: "rag_filter", strict: true, schema: FILTER_GENERATION_SCHEMA },
-      },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: query },
-      ],
-    });
     return withRetry(
       {
         maxRetries: this.maxRetries,
         baseDelayMs: this.retryBaseDelayMs,
-        retryable: isRetryableError,
+        retryable: (err) => isTransient(err, FilterModelApiError),
         signal: ctx.signal,
       },
-      () => this.request(body, ctx.signal),
+      () => this.request(system, query, ctx.signal),
     );
   }
 
-  private async request(body: string, callerSignal?: AbortSignal): Promise<unknown> {
-    const { baseUrl, apiKey } = this.config;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    const payload = await withTimeout(this.timeoutMs, callerSignal, (signal) =>
-      post({
-        label: "Filter model",
-        url: `${baseUrl}/chat/completions`,
-        headers,
-        body,
-        apiKey,
-        signal,
-        callerSignal,
-        errorBodyLimit: ERROR_BODY_LIMIT,
-        apiError: (status, text) => new FilterModelApiError(status, text),
-        read: (res) => res.json() as Promise<unknown>,
-      }),
+  private async request(system: string, user: string, callerSignal?: AbortSignal) {
+    const responseFormat = {
+      type: "json_schema",
+      json_schema: { name: "rag_filter", strict: true, schema: FILTER_GENERATION_SCHEMA },
+    };
+    const content = await withTimeout(this.timeoutMs, callerSignal, (signal) =>
+      postChat(
+        this.config,
+        { system, user, responseFormat },
+        {
+          label: "Filter model",
+          signal,
+          callerSignal,
+          apiError: (status, text) => new FilterModelApiError(status, text),
+        },
+      ),
     );
-    return this.parse(payload);
+    return this.parse(content);
   }
 
-  private parse(payload: unknown): unknown {
-    const content = (
-      payload as { choices?: Array<{ message?: { content?: unknown } }> } | null | undefined
-    )?.choices?.[0]?.message?.content;
+  private parse(content: unknown): unknown {
     if (typeof content !== "string") {
       throw new FilterModelResponseError("response is missing `choices[0].message.content`");
     }

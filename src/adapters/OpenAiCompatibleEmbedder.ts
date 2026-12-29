@@ -1,5 +1,5 @@
 import type { EmbeddingProvider } from "../interfaces.js";
-import { defineHidden, post, withRetry, withTimeout } from "./httpClient.js";
+import { defineHidden, isTransient, post, withRetry, withTimeout } from "./httpClient.js";
 
 const ERROR_BODY_LIMIT = 4096;
 
@@ -45,18 +45,6 @@ export class EmbeddingResponseError extends Error {
     super(`Embedding API response error: ${message}`);
     this.name = "EmbeddingResponseError";
   }
-}
-
-/** Retry transient failures: rate limits (429), server errors (5xx), network errors, and timeouts. */
-function isRetryableError(err: unknown): boolean {
-  if (err instanceof EmbeddingApiError) {
-    return err.status === 429 || err.status >= 500;
-  }
-  // A malformed 200 payload is a configuration problem, not a transient one.
-  if (err instanceof EmbeddingResponseError) return false;
-  // Network failures surface as TypeError; aborted (timed-out) requests as AbortError.
-  const name = (err as { name?: string } | null | undefined)?.name;
-  return name === "AbortError" || name === "TypeError";
 }
 
 /** `${prefix}: ${text}`, or the text unchanged when the prefix is empty. */
@@ -137,7 +125,7 @@ export class OpenAiCompatibleEmbedder implements EmbeddingProvider {
       {
         maxRetries: this.maxRetries,
         baseDelayMs: this.retryBaseDelayMs,
-        retryable: isRetryableError,
+        retryable: (err) => isTransient(err, EmbeddingApiError),
       },
       () => this.fetchEmbeddings(input),
     );
@@ -167,7 +155,7 @@ export class OpenAiCompatibleEmbedder implements EmbeddingProvider {
   private parseEmbeddings(payload: unknown, expectedCount: number): number[][] {
     // Validate the shape before touching it: a misconfigured endpoint can return 200
     // with an unrelated body (`{ error }`, missing `data`, etc.). Without these guards
-    // the `.every`/`.map` calls below throw an opaque TypeError that isRetryableError
+    // the `.every`/`.map` calls below throw an opaque TypeError that isTransient
     // would treat as transient and retry needlessly.
     const data = (payload as { data?: unknown } | null | undefined)?.data;
     if (!Array.isArray(data)) {

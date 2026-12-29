@@ -1,5 +1,5 @@
 import type { RagResult } from "../types.js";
-import { post, readCapped, withRetry, withTimeout } from "./httpClient.js";
+import { isTransient, post, readCapped, withRetry, withTimeout } from "./httpClient.js";
 
 const ERROR_BODY_LIMIT = 1024;
 /** Far above any real score list: it only stops a runaway response from filling memory. */
@@ -37,13 +37,6 @@ export class RerankerResponseError extends Error {
     super(`Reranker API response error: ${message}`);
     this.name = "RerankerResponseError";
   }
-}
-
-/** Retry rate limits (429), server errors (5xx) and network errors, but not timeouts. */
-function isRetryableError(err: unknown): boolean {
-  if (err instanceof RerankerApiError) return err.status === 429 || err.status >= 500;
-  // Network failures surface as TypeError.
-  return (err as { name?: string } | null | undefined)?.name === "TypeError";
 }
 
 /** Checked before fetching, so that no error has to quote a bad URL. */
@@ -108,7 +101,8 @@ export async function postRerank(
     {
       maxRetries: config.maxRetries ?? 1,
       baseDelayMs: config.retryBaseDelayMs ?? 250,
-      retryable: isRetryableError,
+      // Not timeouts: a search is waiting.
+      retryable: (err) => isTransient(err, RerankerApiError, false),
       signal,
     },
     () => postOnce(config, serialized, signal),
