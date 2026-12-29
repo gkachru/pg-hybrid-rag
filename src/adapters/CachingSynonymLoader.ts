@@ -1,15 +1,11 @@
 import type { SqlClient, SynonymProvider, TransactionProvider } from "../interfaces.js";
+import { PromiseCache } from "../promiseCache.js";
 import type { SynonymLookup, SynonymRow } from "../types.js";
 
 const CACHE_TTL_MS = 30_000;
 
 /** Max synonyms kept per term. Rows arrive ordered, so this cap is deterministic. */
 const MAX_SYNONYMS_PER_TERM = 5;
-
-interface CacheEntry {
-  data: SynonymLookup;
-  loadedAt: number;
-}
 
 export interface CachingSynonymLoaderConfig {
   txProvider: TransactionProvider;
@@ -22,10 +18,7 @@ export interface CachingSynonymLoaderConfig {
  * Supports two-way synonym direction for bidirectional expansion.
  */
 export class CachingSynonymLoader implements SynonymProvider {
-  private cache = new Map<string, CacheEntry>();
-  private inflight = new Map<string, Promise<SynonymLookup>>();
-  /** Bumped on invalidate so a load already in flight cannot repopulate the cache with stale data. */
-  private generation = new Map<string, number>();
+  private cache = new PromiseCache<SynonymLookup>(CACHE_TTL_MS);
   private txProvider: TransactionProvider;
   private loadFn: (client: SqlClient, tenantId: string) => Promise<SynonymRow[]>;
 
@@ -43,16 +36,12 @@ export class CachingSynonymLoader implements SynonymProvider {
   }
 
   async load(tenantId: string): Promise<SynonymLookup> {
-    const cached = this.cache.get(tenantId);
-    if (cached && Date.now() - cached.loadedAt < CACHE_TTL_MS) {
-      return cached.data;
-    }
+    return this.cache.get(tenantId, () => this.query(tenantId));
+  }
 
-    const existing = this.inflight.get(tenantId);
-    if (existing) return existing;
-
-    const gen = this.generation.get(tenantId) ?? 0;
-    const promise = this.txProvider.withConnection(async (client) => {
+  /** Async, so that the cache gets a real promise whatever withConnection returns or throws. */
+  private async query(tenantId: string): Promise<SynonymLookup> {
+    return this.txProvider.withConnection(async (client) => {
       const rows = await this.loadFn(client, tenantId);
 
       const lookup: SynonymLookup = new Map();
@@ -102,20 +91,8 @@ export class CachingSynonymLoader implements SynonymProvider {
         }
       }
 
-      // Cache only if no invalidate() ran while this load was in flight.
-      if ((this.generation.get(tenantId) ?? 0) === gen) {
-        this.cache.set(tenantId, { data: lookup, loadedAt: Date.now() });
-      }
       return lookup;
     });
-
-    this.inflight.set(tenantId, promise);
-    try {
-      return await promise;
-    } finally {
-      // An invalidate() + newer load may have replaced this entry; leave that one in place.
-      if (this.inflight.get(tenantId) === promise) this.inflight.delete(tenantId);
-    }
   }
 
   /**
@@ -123,8 +100,6 @@ export class CachingSynonymLoader implements SynonymProvider {
    * callers, but its result is not cached, so the next load reads the database again.
    */
   invalidate(tenantId: string): void {
-    this.generation.set(tenantId, (this.generation.get(tenantId) ?? 0) + 1);
-    this.cache.delete(tenantId);
-    this.inflight.delete(tenantId);
+    this.cache.delete((key) => key === tenantId);
   }
 }

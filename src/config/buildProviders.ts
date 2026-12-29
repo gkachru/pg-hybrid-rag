@@ -1,6 +1,6 @@
 import { ConfigValidationError } from "../errors.js";
 import type { RagLogger, Segmenter } from "../interfaces.js";
-import { PromiseCache } from "./promiseCache.js";
+import { PromiseCache } from "../promiseCache.js";
 import { isConnectionName } from "./providerRef.js";
 import type { ProviderRegistry } from "./registry.js";
 import type {
