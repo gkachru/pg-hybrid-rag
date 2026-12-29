@@ -88,7 +88,7 @@ export function expandQueryWithSynonyms(query: string, lookup: SynonymLookup): s
     for (let n = Math.min(maxN, words.length - i); n > 1; n--) {
       const key = buildNgramKey(lowers, i, n);
       const expansions = merged.get(key);
-      if (expansions) {
+      if (expansions && expansions.length > 0) {
         // Emit all original words in the matched span (multiplicity preserved)
         for (let j = i; j < i + n; j++) {
           result.push(words[j]);

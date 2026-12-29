@@ -171,7 +171,7 @@ With RLS, pass a `txProvider` function whose connections set `app.current_tenant
 - `get` returns the given version, or the active one; `null` when there is none.
 - `list` returns every version of every config of the tenant, ordered by name and version.
 
-`save` and `activate` run in a transaction holding `pg_advisory_xact_lock` on `pg-hybrid-rag:config:<tenantId>:<name>`. With `manageTransaction: false`, your provider's transaction holds the lock.
+`save` and `activate` run in a transaction holding `pg_advisory_xact_lock` on `pg-hybrid-rag:config:<tenantId>:<name>`. The library's own transaction runs at `READ COMMITTED`. With `manageTransaction: false`, your provider's transaction holds the lock; use `READ COMMITTED` for it, or concurrent saves of the same config can fail with a duplicate key error.
 
 A `PipelineConfigVersion` is `{ tenantId, name, version, config, active, createdAt }`.
 

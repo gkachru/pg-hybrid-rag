@@ -16,6 +16,15 @@
 
 - When one of `TeiReranker`'s parallel requests fails, the others are aborted.
 
+### Fixed
+
+- `searchByVector` with `ivfflatIterativeScan: "relaxed_order"` could return results out of order.
+- `PipelineConfigStore`: concurrent saves of one config no longer fail when the database defaults to
+  repeatable read. Its transaction now sets `READ COMMITTED`, as `StoreManager` does, so a provider
+  that opens its own transaction must pass `manageTransaction: false`.
+- With `Bm25Fts`, a multi-word synonym key without synonyms no longer hides the synonyms of its
+  single words.
+
 ## 0.8.0
 
 ### Added

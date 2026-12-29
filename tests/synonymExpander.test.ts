@@ -195,6 +195,15 @@ describe("buildFtsQuery", () => {
 });
 
 describe("buildBm25Query", () => {
+  it("falls back to shorter keys when a phrase has no expansions, like buildFtsQuery", () => {
+    const lookup = makeLookup([
+      { lang: "en", term: "apple watch", expansions: [] },
+      { lang: "en", term: "watch", expansions: ["timepiece"] },
+    ]);
+    expect(buildBm25Query("apple watch", lookup)).toBe("apple watch timepiece");
+    expect(buildFtsQuery("apple watch", lookup)).toBe("apple & (watch | timepiece)");
+  });
+
   it("expands synonyms into a flat space-separated list", () => {
     const lookup = makeLookup([{ lang: "en", term: "phones", expansions: ["smartphones"] }]);
     expect(buildBm25Query("best phones market", lookup)).toBe("best phones smartphones market");
